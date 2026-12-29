@@ -38,6 +38,11 @@ export function ThemeToggle({ showLabel = false, className }: ThemeToggleProps) 
       style={{
         display: 'inline-flex',
         alignItems: 'center',
+        justifyContent: 'center',
+        // A 44x44 px hit area (the minimum tap target); the icon is unchanged.
+        boxSizing: 'border-box',
+        minWidth: '44px',
+        minHeight: '44px',
         gap: '0.4rem',
         background: 'var(--cloistr-bg-elevated)',
         color: 'var(--cloistr-text)',
