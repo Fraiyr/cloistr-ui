@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNostrAuth } from '../auth/index.js';
 import { useSharedSessionMaybe } from './SharedAuthProvider.js';
 import { anchorBelow, type OverlayAnchor } from '../lib/overlayAnchor.js';
-import { useNip05, getDefaultIdentityDomain } from '../lib/nip05.js';
+import { useNip05, getDefaultIdentityDomain, forgetNip05 } from '../lib/nip05.js';
 import { getSignerUrl } from '../lib/runtimeConfig.js';
 import { endSignerSession, runLocalSignOut } from '../lib/signOut.js';
 
@@ -156,6 +156,8 @@ export function UserMenu({
   const handleSignOut = async () => {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
+    // The address remembered for reloads goes with the session.
+    if (effectivePubkey) forgetNip05(effectivePubkey);
     setSigningOut(true);
     setIsOpen(false);
 

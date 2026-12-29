@@ -60,6 +60,57 @@ const RESOLVE_TIMEOUT_MS = 4000;
  */
 const cache = new Map<string, string | null>();
 
+/**
+ * The last address the domain CONFIRMED for a key, kept in localStorage so a
+ * reload paints it at once instead of the raw key (reported from Tasks, which
+ * drives the header with a pubkey only and so looks the address up on every
+ * page load). Kept only while it cannot be re-checked: see resolveNip05.
+ * Per pubkey, so one key never shows another's address.
+ */
+const STORE_PREFIX = 'cloistr-ui:nip05:';
+
+function store(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    // Storage disabled (privacy mode, sandboxed frame): behave as before.
+    return null;
+  }
+}
+
+/** The remembered address for a key, or null. */
+export function rememberedNip05(pubkey: string): string | null {
+  try {
+    const v = store()?.getItem(STORE_PREFIX + pubkey.toLowerCase()) ?? null;
+    // Only something shaped like an address; anything else is ignored.
+    if (!v || v.length > 320 || v.indexOf('@') <= 0 || v.endsWith('@')) return null;
+    return v;
+  } catch {
+    return null;
+  }
+}
+
+function remember(pubkey: string, address: string | null): void {
+  try {
+    const s = store();
+    if (!s) return;
+    const key = STORE_PREFIX + pubkey.toLowerCase();
+    if (address) s.setItem(key, address);
+    else s.removeItem(key);
+  } catch {
+    // Quota or storage refused: the header still works, it just forgets.
+  }
+}
+
+/**
+ * Forget a key's remembered address, on sign-out. Otherwise a shared computer
+ * keeps one entry per key that ever signed in: a list of who used it.
+ */
+export function forgetNip05(pubkey: string): void {
+  remember(pubkey, null);
+  cache.delete(pubkey);
+}
+
 /** In-flight requests, so N mounts of the same key make ONE network call. */
 const inFlight = new Map<string, Promise<string | null>>();
 
@@ -198,12 +249,29 @@ export function nip05Domain(signerUrl: string): string | null {
  * pubkey back, does not match, and correctly falls through to that key's own
  * signer address rather than borrowing the user's identity.
  */
+type Nip05Check =
+  | { status: 'match'; address: string }
+  /** The domain answered, and does not map `local` to this pubkey. */
+  | { status: 'mismatch' }
+  /** No usable answer: offline, CORS, abort, an error status, malformed JSON. */
+  | { status: 'unreachable' };
+
 async function verifyNip05(
   pubkey: string,
   local: string,
   domain: string,
   origin: string,
 ): Promise<string | null> {
+  const check = await checkNip05(pubkey, local, domain, origin);
+  return check.status === 'match' ? check.address : null;
+}
+
+async function checkNip05(
+  pubkey: string,
+  local: string,
+  domain: string,
+  origin: string,
+): Promise<Nip05Check> {
   try {
     // AbortSignal.timeout is not in every runtime this ships to; drive the
     // controller by hand so an unresponsive host cannot pin the request open.
@@ -218,18 +286,18 @@ async function verifyNip05(
     } finally {
       clearTimeout(timer);
     }
-    if (!res.ok) return null;
+    if (!res.ok) return { status: 'unreachable' };
 
     const body = (await res.json()) as { names?: Record<string, string> };
     const mapped = body?.names?.[local];
-    if (typeof mapped !== 'string') return null;
+    if (typeof mapped !== 'string') return { status: 'mismatch' };
     // Case-insensitive: hex pubkeys are the same key in either case.
-    if (mapped.toLowerCase() !== pubkey.toLowerCase()) return null;
+    if (mapped.toLowerCase() !== pubkey.toLowerCase()) return { status: 'mismatch' };
 
-    return `${local}@${domain}`;
+    return { status: 'match', address: `${local}@${domain}` };
   } catch {
     // Offline, CORS, abort, malformed JSON -- all mean "try the next candidate".
-    return null;
+    return { status: 'unreachable' };
   }
 }
 
@@ -254,7 +322,7 @@ export async function resolveNip05(
 
   const signerHost = nip05Domain(signerUrl);
 
-  const task = (async (): Promise<string | null> => {
+  const lookup = async (): Promise<string | null> => {
     // 1. The user's own identity address. Checked FIRST: this is who the person
     //    is, as opposed to how one of their keys is filed on a signer.
     const me = await signerUser(signerUrl);
@@ -272,6 +340,30 @@ export async function resolveNip05(
     const keyLocal = nip05LocalPart(resolvedName);
     if (!keyLocal) return null;
     return await verifyNip05(pubkey, keyLocal, signerHost, signerUrl);
+  };
+
+  const task = (async (): Promise<string | null> => {
+    const fresh = await lookup();
+    if (fresh) {
+      remember(pubkey, fresh);
+      return fresh;
+    }
+    // Nothing confirmed this time. That can mean the lookup could not finish
+    // (signer session not ready after a reload, slow or offline host), so
+    // re-check the remembered address on its own: keep it while its domain
+    // cannot be reached, drop it once the domain answers and no longer maps
+    // it to this key. Never a confident wrong name.
+    const stored = rememberedNip05(pubkey);
+    if (!stored) return null;
+    const at = stored.lastIndexOf('@');
+    const local = stored.slice(0, at);
+    const domain = stored.slice(at + 1);
+    const origin = domain === signerHost ? signerUrl : `https://${domain}`;
+    const check = await checkNip05(pubkey, local, domain, origin);
+    if (check.status === 'unreachable') return stored;
+    if (check.status === 'match') return check.address;
+    remember(pubkey, null);
+    return null;
   })();
 
   inFlight.set(pubkey, task);
@@ -295,9 +387,9 @@ export function __clearNip05Cache(): void {
 /**
  * React binding: returns the verified NIP-05 for a key, or null while unknown.
  *
- * Deliberately starts at null on every mount and never suspends, so the header
- * paints the pubkey immediately and swaps to the NIP-05 only once the domain has
- * vouched for it. A cached answer resolves on the first effect tick, so a second
+ * Starts at the remembered address (the last one the domain confirmed for this
+ * key) or null, and never suspends, so the header paints at once and updates
+ * once the domain has answered. A cached answer resolves on the first effect tick, so a second
  * mount does not flash.
  */
 export function useNip05(
@@ -306,8 +398,9 @@ export function useNip05(
   signerUrl: string,
   identityDomain: string = getDefaultIdentityDomain(),
 ): string | null {
+  // The remembered address paints first, so a reload shows the name, not the key.
   const [address, setAddress] = useState<string | null>(() =>
-    pubkey ? cache.get(pubkey) ?? null : null,
+    pubkey ? (cache.has(pubkey) ? cache.get(pubkey)! : rememberedNip05(pubkey)) : null,
   );
 
   useEffect(() => {
@@ -324,7 +417,7 @@ export function useNip05(
     }
 
     let live = true;
-    setAddress(null);
+    setAddress(rememberedNip05(pubkey));
     void resolveNip05(pubkey, name, signerUrl, identityDomain).then((result) => {
       // Unmounted, or the active key changed while we were resolving. Dropping
       // the result is correct: writing it would label one key with another's
