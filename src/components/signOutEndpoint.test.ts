@@ -77,6 +77,7 @@ vi.mock('../lib/overlayAnchor.js', () => ({
 }));
 
 vi.mock('../lib/nip05.js', () => ({
+  forgetNip05: () => {},
   useNip05: () => 'test@cloistr.xyz',
   getDefaultIdentityDomain: () => 'cloistr.xyz',
 }));

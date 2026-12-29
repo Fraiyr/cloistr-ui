@@ -102,6 +102,15 @@ function remember(pubkey: string, address: string | null): void {
   }
 }
 
+/**
+ * Forget a key's remembered address, on sign-out. Otherwise a shared computer
+ * keeps one entry per key that ever signed in: a list of who used it.
+ */
+export function forgetNip05(pubkey: string): void {
+  remember(pubkey, null);
+  cache.delete(pubkey);
+}
+
 /** In-flight requests, so N mounts of the same key make ONE network call. */
 const inFlight = new Map<string, Promise<string | null>>();
 

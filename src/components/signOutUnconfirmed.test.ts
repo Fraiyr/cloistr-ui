@@ -34,7 +34,7 @@ vi.mock('../auth/index.js', () => ({
   connectNip07: vi.fn(),
   connectNip46: vi.fn(),
 }));
-vi.mock('../lib/nip05.js', () => ({ useNip05: () => null, getDefaultIdentityDomain: () => 'cloistr.xyz' }));
+vi.mock('../lib/nip05.js', () => ({ useNip05: () => null, forgetNip05: () => {}, getDefaultIdentityDomain: () => 'cloistr.xyz' }));
 vi.mock('../lib/useRelayReconnect.js', () => ({ useRelayReconnect: () => {} }));
 vi.mock('./SignerReauthPrompt.js', () => ({ SignerReauthPrompt: () => null }));
 
