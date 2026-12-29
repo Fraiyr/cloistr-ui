@@ -409,6 +409,39 @@
   outline: none;
 }
 
+/* "Advanced: use another signer app" on the connecting step */
+.cloistr-connect-advanced {
+  margin-top: var(--cloistr-space-md);
+  text-align: left;
+}
+
+.cloistr-connect-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--cloistr-text-muted);
+  font-size: 0.875rem;
+  border-radius: var(--cloistr-radius-md);
+}
+
+.cloistr-connect-advanced > summary:focus-visible {
+  outline: 2px solid var(--cloistr-primary-text);
+  outline-offset: 2px;
+}
+
+.cloistr-nostrconnect-uri {
+  display: block;
+  word-break: break-all;
+  font-size: 12px;
+  padding: 8px;
+  background: var(--cloistr-bg);
+  border: 1px solid var(--cloistr-border);
+  border-radius: var(--cloistr-radius-sm, 4px);
+  color: var(--cloistr-text);
+}
+
 /* Login options */
 .cloistr-login-options {
   display: flex;

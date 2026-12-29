@@ -45,6 +45,14 @@ export interface LoginModalProps {
   initialScreen?: 'method' | 'signup';
 }
 
+/**
+ * A nostrconnect:// link with its one-time secret masked, for display. The
+ * real link (secret included) is only ever copied, never shown.
+ */
+export function maskConnectSecret(uri: string): string {
+  return uri.replace(/([?&]secret=)[^&]*/i, '$1••••••');
+}
+
 type Screen = 'method' | 'bunker' | 'login' | 'signup' | 'pending' | 'consent' | 'lightning' | 'lightning-confirm' | 'granted';
 
 /**
@@ -171,6 +179,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // Shared pending state (nostrconnect URI)
   const [nostrConnectUri, setNostrConnectUri] = useState<string | null>(null);
+  // Re-runs whatever started the connecting step, for its Try again.
+  const retryRef = useRef<(() => void) | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Bunker form
@@ -307,6 +317,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   //    - 401                     → session expired mid-flight → show manual paste.
   //    - error                   → surface error message.
   const handleLoginWithCloistr = async () => {
+    retryRef.current = () => void handleLoginWithCloistr();
     setLocalError(null);
     setNostrConnectUri(null);
     setCopied(false);
@@ -684,8 +695,10 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // Password login for existing Cloistr accounts.
   // In 'session' mode: returns the JWT to the caller via onSession().
   // In 'connect' mode: POST /users/login → GET /keys → connectViaNostrConnect auto-approved.
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleLogin = async (e?: React.FormEvent, creds?: { username: string; password: string }) => {
+    e?.preventDefault();
+    const c = creds ?? { username: lf.username, password: lf.password };
+    retryRef.current = () => void handleLogin(undefined, c);
     setLocalError(null);
     setLfBusy(true);
     try {
@@ -697,8 +710,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          username: lf.username,
-          password: lf.password,
+          username: c.username,
+          password: c.password,
           ...stayFieldsForLogin(stayOptions, stayChoice, staySplit),
         }),
       });
@@ -725,8 +738,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           token,
           expiresAt: loginBody.expires_at ?? '',
           user: loginBody.user ?? null,
-          password: lf.password,
-          username: lf.username,
+          password: c.password,
+          username: c.username,
         });
         onClose();
         return;
@@ -857,6 +870,9 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       const keyId = (signupPrimaryKey as { id: string }).id;
 
       setSuStatus('Connecting your new identity…');
+      // The account exists now: trying again means signing in with it.
+      const created = { username: su.username, password: su.password };
+      retryRef.current = () => void handleLogin(undefined, created);
       setPendingIsManual(false);
       await connectViaNostrConnect(undefined, async (uri, session) => {
         nostrConnectSessionRef.current = session;
@@ -1239,24 +1255,33 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           {/* ── Pending: nostrconnect URI waiting ─────────────────────────── */}
           {screen === 'pending' && (
             <div className="cloistr-pending">
-              {pendingIsManual ? (
+              {displayError ? (
+                // Failed or timed out: say so, and offer to run the step again.
+                // (The error itself is shown at the top of the dialog.)
+                <>
+                  <p>Signing in didn&apos;t finish.</p>
+                  {retryRef.current && (
+                    <div className="cloistr-form-actions" style={{ marginTop: '8px' }}>
+                      <button
+                        type="button"
+                        className="cloistr-btn cloistr-btn-primary"
+                        onClick={() => {
+                          nostrConnectSessionRef.current?.cancel();
+                          nostrConnectSessionRef.current = null;
+                          setNostrConnectUri(null);
+                          setCopied(false);
+                          setLocalError(null);
+                          retryRef.current?.();
+                        }}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : pendingIsManual ? (
                 <>
                   <p>Approve this connection in your Cloistr signer:</p>
-                  {nostrConnectUri && (
-                    <code
-                      className="cloistr-nostrconnect-uri"
-                      style={{
-                        display: 'block',
-                        wordBreak: 'break-all',
-                        fontSize: '12px',
-                        padding: '8px',
-                        background: 'rgba(0,0,0,0.05)',
-                        borderRadius: '4px',
-                      }}
-                    >
-                      {nostrConnectUri}
-                    </code>
-                  )}
                   <div className="cloistr-form-actions" style={{ marginTop: '8px' }}>
                     <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={copyUri}>
                       {copied ? 'Copied' : 'Copy link'}
@@ -1276,34 +1301,27 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                   </p>
                 </>
               ) : (
-                <>
-                  <p>Connecting your identity&hellip;</p>
-                  {nostrConnectUri && (
-                    <>
-                      <p className="cloistr-login-help" style={{ fontSize: '12px', marginBottom: '4px' }}>
-                        Nostrconnect URI:
-                      </p>
-                      <code
-                        className="cloistr-nostrconnect-uri"
-                        style={{
-                          display: 'block',
-                          wordBreak: 'break-all',
-                          fontSize: '11px',
-                          padding: '6px',
-                          background: 'rgba(0,0,0,0.05)',
-                          borderRadius: '4px',
-                        }}
-                      >
-                        {nostrConnectUri}
-                      </code>
-                      <div className="cloistr-form-actions" style={{ marginTop: '8px' }}>
-                        <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={copyUri}>
-                          {copied ? 'Copied' : 'Copy URI'}
-                        </button>
-                      </div>
-                    </>
+                <p>Connecting your identity&hellip;</p>
+              )}
+              {/* The link carries a one-time connect secret. Nobody needs to
+                  see it to sign in, so it is tucked away, and masked even here;
+                  Copy still hands over the real link for another signer app. */}
+              {!displayError && nostrConnectUri && (
+                <details className="cloistr-connect-advanced">
+                  <summary>Advanced: use another signer app</summary>
+                  <p className="cloistr-login-help">
+                    Paste this link into a Nostr signer app to approve this sign-in there. It holds a
+                    one-time secret, so only paste it into your own signer.
+                  </p>
+                  <code className="cloistr-nostrconnect-uri">{maskConnectSecret(nostrConnectUri)}</code>
+                  {!pendingIsManual && (
+                    <div className="cloistr-form-actions" style={{ marginTop: '8px' }}>
+                      <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={copyUri}>
+                        {copied ? 'Copied' : 'Copy link'}
+                      </button>
+                    </div>
                   )}
-                </>
+                </details>
               )}
               <div className="cloistr-form-actions" style={{ marginTop: '12px' }}>
                 <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={goBack}>
