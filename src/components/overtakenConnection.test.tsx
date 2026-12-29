@@ -92,11 +92,15 @@ import { endSignerSession } from '../lib/signOut.js';
 
 declare const jsdom: { reconfigure(o: { url: string }): void };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const settle = () => sleep(60);
+/** For what must NOT happen: time enough for it to have happened. */
+const settle = () => sleep(120);
+/** For what must: wait for it. */
+const soon = <T,>(check: () => T) => vi.waitFor(check, { timeout: 3000, interval: 10 });
 
 let root: Root;
 let page: ReturnType<typeof useNostrAuth>;
 let restore: () => Promise<boolean>;
+let unreachable: boolean;
 let openDialog: () => void;
 let closed = 0;
 let extension: { ask: () => Promise<string> };
@@ -104,7 +108,9 @@ let onVerify: () => void;
 
 function Page() {
   page = useNostrAuth();
-  restore = useSharedSession().retrySignerConnect;
+  const shared = useSharedSession();
+  restore = shared.retrySignerConnect;
+  unreachable = shared.signerUnreachable;
   const [open, setOpen] = useState(false);
   openDialog = () => setOpen(true);
   return h(LoginModal, { isOpen: open, onClose: () => { closed++; setOpen(false); }, signerUrl: SIGNER });
@@ -114,9 +120,12 @@ const signedInAs = () => (page.authState.isConnected && page.signer ? page.authS
 const shared = () => session.getSharedSession()?.pubkey ?? null;
 const modal = () => document.querySelector('.cloistr-modal') as HTMLElement;
 const click = async (text: string) => {
-  const b = [...modal().querySelectorAll('button')].find((e) => e.textContent?.trim() === text);
-  expect(b, `button "${text}" in: ${modal().textContent}`).toBeTruthy();
-  b!.click();
+  const b = await soon(() => {
+    const found = [...(modal()?.querySelectorAll('button') ?? [])].find((e) => e.textContent?.trim() === text);
+    if (!found || found.disabled) throw new Error(`no button "${text}" in: ${modal()?.textContent}`);
+    return found;
+  });
+  b.click();
   await settle();
 };
 const escape = async () => {
@@ -136,8 +145,9 @@ async function startPasswordSignIn() {
   type('lf-username', 'yan');
   type('lf-password', 'correct horse');
   await settle();
+  const before = links.length;
   modal().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-  await settle();
+  await soon(() => expect(links.length, 'a connect link').toBeGreaterThan(before));
   return links[links.length - 1];
 }
 async function openExtension() {
@@ -148,9 +158,9 @@ async function openExtension() {
 }
 /** X's restore, started and held at its connect link. */
 async function startRestore() {
+  const before = links.length;
   void restore().catch(() => {});
-  await settle();
-  expect(links.length, 'the restore opened its link').toBeGreaterThan(0);
+  await soon(() => expect(links.length, 'the restore opened its link').toBeGreaterThan(before));
   return links[links.length - 1];
 }
 const setCookie = (k: string, v: string) => {
@@ -161,9 +171,12 @@ function signOutInAnotherTab() {
   session.clearSharedSession();
   setCookie('cloistr_signed_out_at', String(Date.now()));
 }
-async function mount(node: ReactNode) {
+async function mount(node: ReactNode, drawn = () => expect(restore).toBeTypeOf('function')) {
+  // Not the last test's page: wait for this one to have drawn itself.
+  restore = undefined as never;
   root = createRoot(document.body.appendChild(document.createElement('div')));
   root.render(node);
+  await soon(drawn);
   await sleep(200);
 }
 
@@ -225,8 +238,8 @@ describe('SharedAuthProvider', () => {
   it('control: a restore with nothing in its way connects the page and keeps the session', async () => {
     (await startRestore()).approve(X);
     await settle();
-    expect(signedInAs()).toBe(X);
-    expect(shared()).toBe(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    await soon(() => expect(shared()).toBe(X));
   });
 
   it('signed out in another tab while the restore ran: signed in nowhere', async () => {
@@ -237,6 +250,7 @@ describe('SharedAuthProvider', () => {
     expect(signedInAs()).toBeNull();
     expect(shared()).toBeNull();
     expect(link.signer!.disconnect).toHaveBeenCalled();
+    expect(unreachable, 'signed out, not "cannot reach your signer"').toBe(false);
   });
 
   it('an app cleared the shared session while the restore ran, with no sign-out: the page is still signed in', async () => {
@@ -244,7 +258,7 @@ describe('SharedAuthProvider', () => {
     session.clearSharedSession();
     link.approve(X);
     await settle();
-    expect(signedInAs()).toBe(X);
+    await soon(() => expect(signedInAs()).toBe(X));
     expect(shared(), 'nothing is written back').toBeNull();
   });
 
@@ -258,9 +272,9 @@ describe('SharedAuthProvider', () => {
     expect(shared()).toBeNull();
     mine.approve(Y);
     await settle();
-    expect(signedInAs()).toBe(Y);
-    expect(shared()).toBe(Y);
-    expect(closed).toBe(1);
+    await soon(() => expect(signedInAs()).toBe(Y));
+    await soon(() => expect(shared()).toBe(Y));
+    await soon(() => expect(closed).toBe(1));
   });
 
   it("X's old restore finishes AFTER a successful sign-in as Y: Y stays, in the cookies and on the page", async () => {
@@ -270,9 +284,10 @@ describe('SharedAuthProvider', () => {
     await settle();
     old.approve(X);
     await settle();
-    expect(signedInAs()).toBe(Y);
+    await soon(() => expect(signedInAs()).toBe(Y));
     expect(page.authState.keys.map((k) => k.pubkey)).toEqual([Y]);
-    expect(shared()).toBe(Y);
+    expect(unreachable).toBe(false);
+    await soon(() => expect(shared()).toBe(Y));
   });
 
   it('the same with no sign-out in between', async () => {
@@ -281,8 +296,8 @@ describe('SharedAuthProvider', () => {
     await settle();
     old.approve(X);
     await settle();
-    expect(signedInAs()).toBe(Y);
-    expect(shared()).toBe(Y);
+    await soon(() => expect(signedInAs()).toBe(Y));
+    await soon(() => expect(shared()).toBe(Y));
   });
 
   it("a valid restore of X lands while signing in as Y: X, then Y, and Y's session is saved", async () => {
@@ -290,10 +305,10 @@ describe('SharedAuthProvider', () => {
     const mine = await startPasswordSignIn();
     old.approve(X);
     await settle();
-    expect([signedInAs(), shared()]).toEqual([X, X]);
+    await soon(() => expect([signedInAs(), shared()]).toEqual([X, X]));
     mine.approve(Y);
     await settle();
-    expect([signedInAs(), shared()]).toEqual([Y, Y]);
+    await soon(() => expect([signedInAs(), shared()]).toEqual([Y, Y]));
   });
 
   it('another tab signed in as Y while X was restoring: this page does not become X', async () => {
@@ -303,7 +318,7 @@ describe('SharedAuthProvider', () => {
     link.approve(X);
     await settle();
     expect(signedInAs()).toBeNull();
-    expect(shared()).toBe(Y);
+    await soon(() => expect(shared()).toBe(Y));
   });
 
   it('a connect link approved, then Cancel before it finished: neither saved nor signed in', async () => {
@@ -338,12 +353,12 @@ describe('SharedAuthProvider', () => {
     await escape();
     (await startRestore()).approve(X);
     await settle();
-    expect(signedInAs()).toBe(X);
+    await soon(() => expect(signedInAs()).toBe(X));
     accept();
     await settle();
-    expect(signedInAs()).toBe(X);
+    await soon(() => expect(signedInAs()).toBe(X));
     expect(page.authState.keys.map((k) => k.pubkey)).toEqual([X]);
-    expect(shared()).toBe(X);
+    await soon(() => expect(shared()).toBe(X));
   });
 
   it('an extension prompt refused: says so, is not a sign-in, and an old restore stays refused', async () => {
@@ -362,9 +377,9 @@ describe('SharedAuthProvider', () => {
     expect(closed).toBe(0);
     extension.ask = async () => Y;
     await click('Browser extension');
-    expect(closed).toBe(1);
+    await soon(() => expect(closed).toBe(1));
     await escape();
-    expect([signedInAs(), shared()]).toEqual([Y, Y]);
+    await soon(() => expect([signedInAs(), shared()]).toEqual([Y, Y]));
   });
 
   it('sign out here, then in again: saved', async () => {
@@ -376,7 +391,7 @@ describe('SharedAuthProvider', () => {
     expect([signedInAs(), shared()]).toEqual([null, null]);
     (await startPasswordSignIn()).approve(Y);
     await settle();
-    expect([signedInAs(), shared()]).toEqual([Y, Y]);
+    await soon(() => expect([signedInAs(), shared()]).toEqual([Y, Y]));
   });
 
   it("disconnecting clears this page's session, but not one another tab has started since", async () => {
@@ -385,7 +400,7 @@ describe('SharedAuthProvider', () => {
     setCookie('cloistr_auth_pubkey', Y);
     void page.disconnect();
     await settle();
-    expect(shared()).toBe(Y);
+    await soon(() => expect(shared()).toBe(Y));
 
     setCookie('cloistr_auth_pubkey', X);
     (await startRestore()).approve(X);
@@ -397,25 +412,28 @@ describe('SharedAuthProvider', () => {
 });
 
 describe('BackendAuthProvider', () => {
-  const app = () => mount(h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Page) }));
+  const app = (drawn?: () => void) =>
+    mount(h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Page) }), drawn);
+  /** Behind the "signing you in" screen until the restore ends one way or the other. */
+  const restoring = () => app(() => expect(links).toHaveLength(1));
+  const pageShown = () => soon(() => expect(restore).toBeTypeOf('function'));
   const token = () => localStorage.getItem('access_token');
 
   it('signed out in another tab while the page-load restore ran: no token, signed in nowhere', async () => {
-    await app();
+    await restoring();
     const link = links[0];
     signOutInAnotherTab();
     link.approve(X);
-    await settle();
-    expect([token(), shared()]).toEqual([null, null]);
+    await pageShown();
+    expect([token(), shared(), signedInAs()]).toEqual([null, null, null]);
   });
 
   it('signed out in another tab while the server was checking: no token, signed in nowhere', async () => {
-    await app();
+    await restoring();
     onVerify = signOutInAnotherTab;
     links[0].approve(X);
-    await settle();
-    expect([token(), shared()]).toEqual([null, null]);
-    expect(signedInAs()).toBeNull();
+    await pageShown();
+    await soon(() => expect([token(), shared(), signedInAs()]).toEqual([null, null, null]));
   });
 
   it('a sign-in through the dialog after a sign-out: token and shared session', async () => {
@@ -426,8 +444,8 @@ describe('BackendAuthProvider', () => {
     await app();
     (await startPasswordSignIn()).approve(Y);
     await settle();
-    expect(token()).toBe('T');
-    expect(shared()).toBe(Y);
-    expect(signedInAs()).toBe(Y);
+    await soon(() => expect(token()).toBe('T'));
+    await soon(() => expect(shared()).toBe(Y));
+    await soon(() => expect(signedInAs()).toBe(Y));
   });
 });

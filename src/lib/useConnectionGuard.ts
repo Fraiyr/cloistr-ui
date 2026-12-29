@@ -6,7 +6,7 @@
  * not stay signed in through it either: it goes back to the connection it had,
  * or to none.
  */
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useNostrAuth } from '../auth/index.js';
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
@@ -39,7 +39,8 @@ export function useConnectionGuard(opts: {
   const dropping = useRef(false);
 
   const { isConnected, pubkey, method, keys } = authState ?? {};
-  useEffect(() => {
+  // Before the browser draws: a refused connection must not show even briefly.
+  useLayoutEffect(() => {
     const was = before.current;
     before.current = { connected: !!isConnected, signer, pubkey };
 

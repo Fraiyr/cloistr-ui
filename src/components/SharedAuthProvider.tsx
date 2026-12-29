@@ -14,7 +14,7 @@
  */
 
 import { getSignerUrl } from '../lib/runtimeConfig.js';
-import { withSignerRetry } from '../lib/signerRetry.js';
+import { withSignerRetry, SignedOutError } from '../lib/signerRetry.js';
 import { useEffect, useCallback, useRef, createContext, useContext, useMemo, ReactNode, useState} from 'react';
 import {
   AuthProvider,
@@ -421,14 +421,19 @@ function SessionSyncInner({
     autoConnect !== false && isCloistrDomain() && !hasSharedSession() && !isSignedOut(),
   );
 
+  // A restore given up because the person signed out, or signed in another way
+  // meanwhile, says nothing about reaching their signer.
+  const connectedRef = useRef(authState.isConnected);
+  connectedRef.current = authState.isConnected;
+
   const retrySignerConnect = useCallback(async (): Promise<boolean> => {
     setSignerUnreachable(false);
     try {
       const ok = await connectWithRecovery();
-      if (!ok) setSignerUnreachable(true);
+      if (!ok && !connectedRef.current) setSignerUnreachable(true);
       return ok;
-    } catch {
-      setSignerUnreachable(true);
+    } catch (error) {
+      if (!(error instanceof SignedOutError) && !connectedRef.current) setSignerUnreachable(true);
       return false;
     }
   }, [connectWithRecovery]);
@@ -510,7 +515,11 @@ function SessionSyncInner({
         // not reach their signer. Surfacing that as "not connected" is what
         // produced a credential prompt over a valid session. Flag it instead so
         // the app renders recovery, and do NOT report a failed auto-connect.
-        if (classifyRestoreOutcome({ connected: false, hasSession: !!session }) === 'signer-unreachable') {
+        const signedOut = error instanceof SignedOutError;
+        if (
+          !signedOut &&
+          classifyRestoreOutcome({ connected: connectedRef.current, hasSession: !!session }) === 'signer-unreachable'
+        ) {
           setSignerUnreachable(true);
           setRestoreSettled(true);
           return;

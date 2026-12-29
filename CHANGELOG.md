@@ -2,12 +2,18 @@
 
 ## 0.58.1
 
-- Fix: an app restoring the shared session through its own code can no longer bring back someone who signed out, including when the sign-out lands while the restore or a reconnect is running (found in Space). The check compares what changed since the restore began, as cloistr-space's own fix does: a sign-out stamped since then (new `signed_out_at` cookie, written by every sign-out and never cleared; a stamp more than 60 s ahead of this clock, or not a positive number, is ignored, so a forged far-future value cannot lock the browser out), the unconfirmed-sign-out marker newly set, or the shared session newly gone. The marker alone cannot say: it goes once the signer confirms, and stays after a later bunker or extension sign-in. A sign-in on the page after the restore began owns the session.
-  - `saveSharedSession()` refuses, returning `false` (it returned nothing), when someone signed out since the page last read or wrote the session.
-  - `withSignerRetry()` rejects with the new `SignedOutError` (code `SIGNED_OUT`, terminal) when a sign-out happens while it runs, and makes no further attempt.
-  - New `watchForSignOut()`: call it as a restore begins; the returned check is false once someone has signed out since. For an app's own state (its saved login, its signer).
-  - Unchanged: `getSharedSession()` still returns a session while a sign-out is unconfirmed, so a bunker or extension sign-in made after it survives a reload.
-  - A sign-in is recorded when the person starts it, tied to that attempt (new `beginSignIn()`, returning `done`/`abandon`; `noteSignIn()` for apps with their own sign-in UI). Every Sign In dialog route and `BackendAuthProvider.loginWithExtension`/`loginWithBunker` do this. Cancel, closing the dialog, a wrong password or a failed backend sign-in withdraw the record, and if an old restore saved the session only because of it, that session is cleared again. An error while the connect link is still open does not withdraw it (another signer app can still approve the link).
+- Fix: a restore that began before a sign-out can no longer bring that person back, in the shared session or on the page (found in Space). Every save now says where it comes from, and nothing is ever written and then undone.
+  - `saveSharedSession(session, origin?)` returns whether it wrote. `{ restore: beginRestore() }`: refused if anyone signed out since `beginRestore()` was called, in this tab or another, or if the cookies no longer hold what it read then. `{ signIn: beginSignIn() }`: refused only if that sign-in was given up (`abandon()`) or someone signed out after it began.
+  - **An app with its own sign-in screen must pass its sign-in.** A save with no origin counts as a restore that began when the page loaded, so signing out and in again on the same page is not saved for other apps. If the app saves the session itself, pass `{ signIn: attempt }` to `saveSharedSession` or `syncToSharedSession`. If it connects through `useNostrAuth()` inside `SharedAuthProvider`, call `claimConnection(attempt, { method })` before connecting. The Sign In dialog and `BackendAuthProvider` do this themselves.
+  - `SharedAuthProvider` and `BackendAuthProvider` also let go of a connection that was overtaken: by a sign-out, by a sign-in as someone else, or by Cancel before the approval arrived. The page goes back to the connection it had, or to signed out.
+  - The page-load restore no longer goes through `connectViaNostrConnect`, so `isConnecting` stays false while it runs. Use `isResolving` or `restoreSettled`.
+  - The shared session merely disappearing is not a sign-out: an app may clear it when it finds no signer session. Nothing is written back, and other pages stay signed in.
+  - Disconnecting clears the shared session only if it is still the one this page wrote.
+  - A sign-out is stamped in the new `signed_out_at` cookie, written by every sign-out and never cleared. A stamp more than 60 s ahead of this clock, or not a positive number, is ignored, so a forged one cannot lock the browser out.
+  - `withSignerRetry()` rejects with the new `SignedOutError` (code `SIGNED_OUT`, terminal) when a sign-out happens while it runs, and makes no further attempt. New `watchForSignOut()` gives an app the same check for its own state.
+- Fix: signing in to a second account while the first was connected on the page saves the second one for other apps.
+- Fix: a refused browser-extension prompt no longer closes the Sign In dialog as if it had worked. The reason is shown.
+- Fix: Cancel or closing the dialog during a passkey, Lightning or password sign-in stops it there; a late answer no longer reopens it.
 - Fix: `BackendAuthProvider.loginWithBunker` saves the signer's own key. It saved the user from an older render, empty on a first sign-in, so no shared session was written and other apps were not signed in.
 
 ## 0.58.0
