@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.0
+
+- Feature: an install with no Space sets `services: { space: '' }` in its runtime config. The app menu then has no Space tile, and the shared bell's link to Space's notifications is not drawn; an app's own `NotificationProvider` still draws its bell. An empty value (or only spaces) hides any service's tile the same way. Unset keeps the default. Before, an empty value was ignored and the tile and bell pointed at `space.<base domain>`.
+- Feature: `isServiceDisabled(id)` in the runtime-config helpers.
+
 ## 0.57.1
 
 - Fix: the account menu keeps the user's address after a reload instead of showing the raw key (reported from Tasks: "cbba4bcf...5c"). The last address the domain confirmed for a key is remembered in the browser (`localStorage`, per key) and shown from the first paint. When the lookup after a reload finds nothing, the remembered address is checked again on its own: it stays while its domain can't be reached, and is dropped once the domain answers and no longer maps it to that key. Signing out from the account menu forgets that key's remembered address, so a shared computer keeps no list of who signed in.

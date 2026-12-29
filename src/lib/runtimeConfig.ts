@@ -154,6 +154,19 @@ function isHttpUrl(value: unknown): value is string {
  * A rejected value is dropped, exactly as if it were unset, so the caller's
  * default applies.
  */
+/**
+ * Whether this install has turned a service off: its config.services value is
+ * an empty string (or only spaces), e.g. `services: { space: '' }` on an
+ * install with no Space. Its app-menu tile is hidden, and for "space" the
+ * shared bell's link to Space's notifications is not drawn. Unset is not off.
+ */
+export function isServiceDisabled(serviceId: string): boolean {
+  const services = getRuntimeConfig().services;
+  if (!services || typeof services !== 'object') return false;
+  const v = (services as Record<string, unknown>)[serviceId];
+  return typeof v === 'string' && v.trim() === '';
+}
+
 export function getServiceUrlOverrides(): Record<string, string> {
   const cfg = getRuntimeConfig();
   const out: Record<string, string> = {};
