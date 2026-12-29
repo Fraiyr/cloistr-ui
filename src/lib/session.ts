@@ -374,12 +374,20 @@ export function watchForSignOut(): () => boolean {
 }
 let signedOutHereAt = 0;
 
+/**
+ * How far ahead of this clock another tab's stamp may be and still count (its
+ * clock may run fast). The cookie lives on the parent domain, so any subdomain
+ * can set it: a stamp far in the future would otherwise refuse every sign-in
+ * in this browser for good.
+ */
+export const SIGNED_OUT_AT_MAX_AHEAD_MS = 60_000;
+
 /** The latest sign-out in this browser, from any tab, or 0. */
 export function signedOutAt(): number {
   let fromCookie = 0;
   try {
     const v = Number(getCookie(getCookieKeys().SIGNED_OUT_AT));
-    if (Number.isFinite(v)) fromCookie = v;
+    if (Number.isFinite(v) && v > 0 && v <= Date.now() + SIGNED_OUT_AT_MAX_AHEAD_MS) fromCookie = v;
   } catch {
     // No config: this page's own sign-outs still count.
   }

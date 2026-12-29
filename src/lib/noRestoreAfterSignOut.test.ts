@@ -192,6 +192,52 @@ describe('a slow reconnect when the signer confirms the sign-out before it ends'
   });
 });
 
+describe('a forged sign-out stamp', () => {
+  // signed_out_at lives on .cloistr.xyz, so any subdomain can set it. A stamp
+  // far in the future must not lock this browser out of every sign-in.
+  const YEAR = 365 * 24 * 3600 * 1000;
+
+  it('far in the future: ignored, so a restore and a reconnect still work', async () => {
+    cookies.set('cloistr_signed_out_at', String(Date.now() + 10 * YEAR));
+    expect(session.signedOutAt()).toBe(0);
+    session.saveSharedSession(saved());
+    session.getSharedSession();
+    await expect(retry.withSignerRetry(() => Promise.resolve('signer'))).resolves.toBe('signer');
+    expect(session.saveSharedSession(saved())).toBe(true);
+  });
+
+  it('far in the future: a sign-in afterwards still saves its session', () => {
+    session.saveSharedSession(saved());
+    cookies.set('cloistr_signed_out_at', String(Date.now() + 10 * YEAR));
+    signOut.signerSessionReplaced();
+    expect(session.saveSharedSession(saved())).toBe(true);
+  });
+
+  it('far in the future: a real sign-out still wins', () => {
+    cookies.set('cloistr_signed_out_at', String(Date.now() + 10 * YEAR));
+    session.saveSharedSession(saved());
+    session.getSharedSession();
+    signerAnswers('hang');
+    void signOut.endSignerSession(SIGNER);
+    expect(session.saveSharedSession(saved())).toBe(false);
+  });
+
+  it('up to 60 s ahead (another tab with a fast clock): still a sign-out', () => {
+    session.saveSharedSession(saved());
+    session.getSharedSession();
+    signOutInAnotherTab(Date.now() + 30_000);
+    expect(session.saveSharedSession(saved())).toBe(false);
+  });
+
+  it.each([['not a number', 'soon'], ['negative', '-5'], ['more than 60 s ahead', String(Date.now() + 120_000)]])(
+    '%s: ignored',
+    (_what, value) => {
+      cookies.set('cloistr_signed_out_at', value);
+      expect(session.signedOutAt()).toBe(0);
+    },
+  );
+});
+
 describe('withSignerRetry during a sign-out', () => {
   it('rejects with SignedOutError when a sign-out lands while connecting', async () => {
     let connected!: (v: string) => void;
