@@ -324,9 +324,59 @@ describe('Cancel while a sign-in is still starting', () => {
   });
 });
 
+const closeX = () => (modal().querySelector('.cloistr-modal-close') as HTMLButtonElement).click();
+const pressEscape = () =>
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+const clickOutside = () => {
+  const backdrop = document.querySelector('.cloistr-modal-overlay, .cloistr-modal-backdrop') as HTMLElement;
+  backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+};
+
 describe('closing', () => {
   it('the X button closes the dialog', () => {
-    act(() => (modal().querySelector('.cloistr-modal-close') as HTMLButtonElement).click());
+    act(() => closeX());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the X button', closeX],
+    ['Escape', pressEscape],
+    ['a click outside', clickOutside],
+  ])('%s while connecting cancels the sign-in, as Cancel does', async (_how, close) => {
+    await signInWithPassword();
+    expect(modal().textContent).toContain('Connecting your identity');
+    await act(async () => close());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(attempts[0].cancelled, 'the session is cancelled').toBe(true);
+    // Reopened, it is back on the first screen, not a dead "Connecting".
+    expect(modal().querySelector('h2')!.textContent).toBe('Sign in or create an account');
+    // The cancelled session's result changes nothing.
+    await act(async () => attempts[0].approve());
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('the X button during a Try again still checking the password: its late connect is cancelled', async () => {
+    await signInWithPassword();
+    await act(async () => attempts[0].fail('Connection timed out'));
+    await flush();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: unknown) => {
+      if (String(url).endsWith('/users/login')) await held;
+      return base(url, init);
+    });
+    await act(async () => {
+      button('Try again')!.click();
+    });
+    await act(async () => closeX());
+    await act(async () => release());
+    await flush();
+    await flush();
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].cancelled, 'the late session is cancelled').toBe(true);
+    expect(modal().textContent).not.toContain('Connecting your identity');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
