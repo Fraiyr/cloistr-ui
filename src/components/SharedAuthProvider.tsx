@@ -426,8 +426,12 @@ function SessionSyncInner({
   const connectedRef = useRef(authState.isConnected);
   connectedRef.current = authState.isConnected;
 
+  const [retrying, setRetrying] = useState(false);
   const retrySignerConnect = useCallback(async (): Promise<boolean> => {
     setSignerUnreachable(false);
+    // The restore does not raise authState.isConnecting (it connects the page
+    // only once it has been checked), and "Try again" must show it is working.
+    setRetrying(true);
     try {
       const ok = await connectWithRecovery();
       if (!ok && !connectedRef.current) setSignerUnreachable(true);
@@ -435,6 +439,8 @@ function SessionSyncInner({
     } catch (error) {
       if (!(error instanceof SignedOutError) && !connectedRef.current) setSignerUnreachable(true);
       return false;
+    } finally {
+      setRetrying(false);
     }
   }, [connectWithRecovery]);
 
@@ -569,13 +575,13 @@ function SessionSyncInner({
     hasSharedSession: hasSharedSession(),
     getSharedSession,
     isCloistrDomain: isCloistrDomain(),
-    isResolving,
+    isResolving: isResolving || retrying,
     restoreSettled,
     signerUnreachable,
     retrySignerConnect,
     offerExtension,
     pin: pinValue,
-  }), [isResolving, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
+  }), [isResolving, retrying, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
 
   // Central login-race guard: hold the app's first render while the signer
   // restore has not settled. Does not check isAuthenticated (the JWT or the

@@ -101,6 +101,7 @@ let root: Root;
 let page: ReturnType<typeof useNostrAuth>;
 let restore: () => Promise<boolean>;
 let unreachable: boolean;
+let resolving: boolean;
 let openDialog: () => void;
 let closed = 0;
 let extension: { ask: () => Promise<string> };
@@ -111,6 +112,7 @@ function Page() {
   const shared = useSharedSession();
   restore = shared.retrySignerConnect;
   unreachable = shared.signerUnreachable;
+  resolving = shared.isResolving;
   const [open, setOpen] = useState(false);
   openDialog = () => setOpen(true);
   return h(LoginModal, { isOpen: open, onClose: () => { closed++; setOpen(false); }, signerUrl: SIGNER });
@@ -240,6 +242,14 @@ describe('SharedAuthProvider', () => {
     await settle();
     await soon(() => expect(signedInAs()).toBe(X));
     await soon(() => expect(shared()).toBe(X));
+  });
+
+  it('"Try again" shows that it is working until it ends', async () => {
+    const link = await startRestore();
+    await soon(() => expect(resolving).toBe(true));
+    link.approve(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    await soon(() => expect(resolving).toBe(false));
   });
 
   it('signed out in another tab while the restore ran: signed in nowhere', async () => {
