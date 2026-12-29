@@ -325,6 +325,22 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     return (approved as Promise<unknown>).then(() => true, () => false);
   };
 
+  /**
+   * Take a connect's session for this attempt and show the connecting step. A
+   * connect that starts after Cancel or after a newer attempt belongs to nobody:
+   * its session is cancelled and the screen is left alone. False means stop.
+   */
+  const adoptSession = (attempt: number, uri: string, session: NostrConnectSession): boolean => {
+    if (!live(attempt)) {
+      session.cancel();
+      return false;
+    }
+    nostrConnectSessionRef.current = session;
+    setNostrConnectUri(uri);
+    setScreen('pending');
+    return true;
+  };
+
   const handleNip07 = async () => {
     setLocalError(null);
     await connectNip07();
@@ -406,9 +422,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       // No active session — show the existing manual URI-paste flow unchanged
       setPendingIsManual(true);
       const ok = await connectConfirmed((uri, session) => {
-        nostrConnectSessionRef.current = session;
-        setNostrConnectUri(uri);
-        setScreen('pending');
+        adoptSession(attempt, uri, session);
       });
       if (ok && live(attempt)) onClose();
       return;
@@ -418,9 +432,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     setPendingIsManual(false);
     const capturedKeyId = sessionKeyId;
     const ok = await connectConfirmed(async (uri, session) => {
-      nostrConnectSessionRef.current = session;
-      setNostrConnectUri(uri);
-      setScreen('pending');
+      if (!adoptSession(attempt, uri, session)) return;
       try {
         const sessionRes = await approveAfterListening(session, () => fetch(`${signerUrl}/api/v1/nostrconnect/session`, {
           method: 'POST',
@@ -444,6 +456,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           app_id?: string;
           app_name?: string;
         };
+        if (!live(attempt)) return;
         if (body.consent_required) {
           setConsentAppName(body.app_name ?? 'this app');
           setConsentAppId(body.app_id ?? null);
@@ -805,9 +818,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
       setPendingIsManual(false);
       const ok = await connectConfirmed(async (uri, session) => {
-        nostrConnectSessionRef.current = session;
-        setNostrConnectUri(uri);
-        setScreen('pending');
+        if (!adoptSession(attempt, uri, session)) return;
         try {
           const approveRes = await approveAfterListening(session, () => fetch(`${api}/nostrconnect`, {
             method: 'POST',
@@ -919,9 +930,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       const attempt = ++attemptRef.current;
       setPendingIsManual(false);
       const ok = await connectConfirmed(async (uri, session) => {
-        nostrConnectSessionRef.current = session;
-        setNostrConnectUri(uri);
-        setScreen('pending');
+        if (!adoptSession(attempt, uri, session)) return;
         try {
           const approveRes = await approveAfterListening(session, () => fetch(`${api}/nostrconnect`, {
             method: 'POST',
