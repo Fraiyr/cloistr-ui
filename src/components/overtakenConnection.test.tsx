@@ -459,3 +459,101 @@ describe('BackendAuthProvider', () => {
     await soon(() => expect(signedInAs()).toBe(Y));
   });
 });
+
+// From cloistr-audit's review of !107.
+describe('first approval of an app, real auth state', () => {
+  let consentGiven: () => void;
+  beforeEach(async () => {
+    consentGiven = () => {};
+    const base = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const res = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (u.endsWith('/nostrconnect/session')) {
+        if (JSON.parse(String(init?.body)).consent) { consentGiven(); return res({ success: true }); }
+        return res({ consent_required: true, app_id: 'a', app_name: 'Tasks' });
+      }
+      if (u.endsWith('/lightning/challenge')) return res({ lnurl: 'lnurl1x', k1: 'k', session_id: 's' });
+      if (u.includes('/lightning/status')) return res({ success: true, status: 'ok' });
+      return base(url, init);
+    }));
+    await mount(h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: h(Page) }));
+    await endSignerSession(SIGNER);
+    await settle();
+  });
+  async function toConsent() {
+    openDialog(); await settle();
+    await click('Other ways to sign in');
+    const ln = [...modal().querySelectorAll('button')].find((b) => /lightning/i.test(b.textContent ?? ''))!;
+    ln.click();
+    await vi.waitFor(() => expect([...modal().querySelectorAll('button')].some((b) => /^approve$/i.test((b.textContent ?? '').trim()))).toBe(true), { timeout: 9000, interval: 50 });
+    return links[links.length - 1];
+  }
+  it('approved, connection lands first: signed in and saved', async () => {
+    const link = await toConsent(); consentGiven = () => link.approve(Y);
+    await click('Approve'); await settle();
+    await soon(() => expect([signedInAs(), shared()]).toEqual([Y, Y]));
+  }, 15000);
+  it('approved, dialog closes, connection lands later: signed in and saved', async () => {
+    const link = await toConsent(); await click('Approve');
+    expect(closed).toBe(1); expect(signedInAs()).toBeNull();
+    link.approve(Y); await settle();
+    await soon(() => expect([signedInAs(), shared()]).toEqual([Y, Y]));
+  }, 15000);
+  it('other tab signs out while the approval screen is up, then Approve: signed in nowhere', async () => {
+    const link = await toConsent(); await sleep(5); signOutInAnotherTab(); consentGiven = () => link.approve(Y);
+    await click('Approve'); await settle();
+    expect(signedInAs()).toBeNull(); expect(shared()).toBeNull();
+  }, 15000);
+  it('other tab signs out after Approve, before the connection lands: signed in nowhere', async () => {
+    const link = await toConsent(); await click('Approve'); signOutInAnotherTab();
+    link.approve(Y); await settle();
+    expect(signedInAs()).toBeNull(); expect(shared()).toBeNull();
+  }, 15000);
+  it('Escape on the approval screen, then the connection lands: signed in nowhere', async () => {
+    const link = await toConsent(); await escape(); link.approve(Y); await settle();
+    expect(signedInAs()).toBeNull(); expect(shared()).toBeNull();
+  }, 15000);
+  it('other tab signs in as X during approval, then Approve: the person here wins, page and cookies agree', async () => {
+    const link = await toConsent(); setCookie('cloistr_auth_method', 'nip46'); setCookie('cloistr_auth_pubkey', X);
+    consentGiven = () => link.approve(Y); await click('Approve'); await settle();
+    await soon(() => expect([signedInAs(), shared()]).toEqual([Y, Y]));
+  }, 15000);
+});
+
+describe('an app that connects without naming its sign-in', () => {
+  beforeEach(() => mount(h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: h(Page) })));
+
+  it('overtaken by a sign-out in another tab: not saved (the page itself stays connected)', async () => {
+    let accept!: () => void;
+    extension.ask = () => new Promise((r) => (accept = () => r(Y)));
+    void page.connectNip07();
+    await settle();
+    signOutInAnotherTab();
+    accept();
+    await soon(() => expect(signedInAs()).toBe(Y));
+    await settle();
+    expect(shared()).toBeNull();
+  });
+
+  it('signing out and in again on the same page: signed in here, not saved for other apps', async () => {
+    await page.connectNip07();
+    await soon(() => expect(shared()).toBe(Y));
+    await endSignerSession(SIGNER);
+    void page.disconnect();
+    await soon(() => expect(signedInAs()).toBeNull());
+    await page.connectNip07();
+    await soon(() => expect(signedInAs()).toBe(Y));
+    await settle();
+    expect(shared()).toBeNull();
+  });
+
+  it('a sign-out from before the page opened is not seen: the app compares signedOutAt() with its saved login', async () => {
+    const savedAt = Date.now() - 1000;
+    signOutInAnotherTab();
+    await sleep(5);
+    session.__resetSignOutWatch(); // the page opens later
+    expect(session.saveSharedSession({ method: 'nip46', pubkey: X })).toBe(true);
+    expect(session.signedOutAt()).toBeGreaterThan(savedAt);
+  });
+});

@@ -489,7 +489,13 @@ let signedOutHereAt = 0;
  */
 export const SIGNED_OUT_AT_MAX_AHEAD_MS = 60_000;
 
-/** The latest sign-out in this browser, from any tab, or 0. */
+/**
+ * When someone last signed out in this browser, in any tab or app (ms), or 0.
+ *
+ * An app that keeps its OWN saved login must store when it saved it, and on
+ * opening drop it if this is later. Otherwise opening the app brings back a
+ * person who signed out somewhere else while it was closed.
+ */
 export function signedOutAt(): number {
   let fromCookie = 0;
   try {

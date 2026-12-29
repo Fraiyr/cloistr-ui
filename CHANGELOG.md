@@ -11,6 +11,7 @@
   - Disconnecting clears the shared session only if it is still the one this page wrote.
   - A sign-out is stamped in the new `signed_out_at` cookie, written by every sign-out and never cleared. A stamp more than 60 s ahead of this clock, or not a positive number, is ignored, so a forged one cannot lock the browser out.
   - `withSignerRetry()` rejects with the new `SignedOutError` (code `SIGNED_OUT`, terminal) when a sign-out happens while it runs, and makes no further attempt. New `watchForSignOut()` gives an app the same check for its own state.
+  - New `signedOutAt()`: when someone last signed out in this browser. **An app that keeps its own saved login must drop it on opening if a sign-out came after it was saved**; otherwise opening the app undoes a sign-out made elsewhere.
 - Fix: signing in to a second account while the first was connected on the page saves the second one for other apps.
 - Fix: a refused browser-extension prompt no longer closes the Sign In dialog as if it had worked. The reason is shown.
 - Fix: Cancel or closing the dialog during a passkey, Lightning or password sign-in stops it there; a late answer no longer reopens it.

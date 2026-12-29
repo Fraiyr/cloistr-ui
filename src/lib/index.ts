@@ -26,6 +26,7 @@ export {
   getActivePubkeyCookie,
   setActivePubkeyCookie,
   isSignedOut,
+  signedOutAt,
   watchForSignOut,
   beginSignIn,
   beginRestore,
