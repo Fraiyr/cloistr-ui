@@ -16,7 +16,7 @@ const PRODUCTION_DOMAIN = 'cloistr.xyz';
 
 /**
  * The host label a service lives under, read from its production URL in the
- * catalog: "me" for Identity, "stash" for Files, "mail" for Email, and "" for
+ * catalog: "me" for Identity, "stash" for Stash (id "files"), "mail" for Email, and "" for
  * Home (the bare domain). The id is NOT the host: building hosts from ids gave
  * identity./files./email./home. hosts that do not exist.
  */

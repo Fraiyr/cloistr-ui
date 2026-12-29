@@ -1,5 +1,5 @@
 import type { CSSProperties, MouseEvent } from 'react';
-import { useNotifications } from './NotificationProvider.js';
+import { useNotifications, type NotificationState } from './NotificationProvider.js';
 
 // A 44x44 px hit area (the minimum tap target), as the header's other
 // controls have; the 20px icon is unchanged, so the header looks the same.
@@ -34,16 +34,28 @@ function opensElsewhere(event: MouseEvent): boolean {
  *   `onOpen` instead of following the link (single-page navigation), while a
  *   click meant for a new tab or window still opens the link there.
  * - Neither set: a plain button, as before.
+ * - `unreadCount` left out: no badge, labelled "Notifications".
  */
-export function NotificationBell() {
-  const state = useNotifications();
+export interface NotificationBellProps {
+  /**
+   * Used when no NotificationProvider is mounted. The shared Header passes a
+   * link to Space's notifications page, so every app has a bell. Without it,
+   * and without a provider, the bell renders nothing.
+   */
+  fallback?: NotificationState;
+}
+
+export function NotificationBell({ fallback }: NotificationBellProps = {}) {
+  const state = useNotifications() ?? fallback ?? null;
   if (!state) return null;
 
   const { unreadCount, href, onOpen } = state;
   const label =
-    unreadCount > 0
-      ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}`
-      : 'No unread notifications';
+    unreadCount === undefined
+      ? 'Notifications'
+      : unreadCount > 0
+        ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}`
+        : 'No unread notifications';
 
   const content = (
     <>
@@ -61,7 +73,7 @@ export function NotificationBell() {
         <path d="M10 2a5 5 0 0 0-5 5c0 4-2 5-2 5h14s-2-1-2-5a5 5 0 0 0-5-5" />
         <path d="M8.5 17a1.5 1.5 0 0 0 3 0" />
       </svg>
-      {unreadCount > 0 && (
+      {unreadCount !== undefined && unreadCount > 0 && (
         <span
           className="cloistr-notification-badge"
           aria-hidden="true"
