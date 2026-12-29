@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
 import QRCode from 'qrcode';
 import {
   dropPendingSignOuts,
@@ -117,6 +117,51 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   useEffect(() => {
     if (isOpen && initialScreen) setScreen(initialScreen);
   }, [isOpen, initialScreen]);
+
+  // A real modal dialog: focus moves in when it opens, Tab stays inside,
+  // Escape closes it, and closing gives focus back to what had it before.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!isOpen) return;
+    const before = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (before && before.isConnected) before.focus();
+    };
+  }, [isOpen]);
+  // A screen change can remove the focused control; keep focus in the dialog.
+  useEffect(() => {
+    const d = dialogRef.current;
+    if (isOpen && d && !d.contains(document.activeElement)) d.focus();
+  }, [isOpen, screen]);
+  const trapTab = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab' || !dialogRef.current) return;
+    const f = [...dialogRef.current.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )];
+    if (f.length === 0) return;
+    const first = f[0];
+    const last = f[f.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === dialogRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
   // Progressive disclosure: keep the method screen normie-simple (password +
   // "Login With Cloistr"); advanced methods (extension, bunker, passkey,
   // lightning) live behind an "Other login methods" toggle.
@@ -869,9 +914,17 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   return (
     <div className="cloistr-modal-backdrop" onClick={handleBackdropClick}>
-      <div className="cloistr-modal">
+      <div
+        className="cloistr-modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trapTab}
+      >
         <div className="cloistr-modal-header">
-          <h2>{titleMap[screen]}</h2>
+          <h2 id={titleId}>{titleMap[screen]}</h2>
           <button className="cloistr-modal-close" onClick={onClose} aria-label="Close">
             ×
           </button>

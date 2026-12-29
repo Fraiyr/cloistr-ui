@@ -402,6 +402,13 @@
   padding: var(--cloistr-space-lg);
 }
 
+/* The Sign In dialog takes focus itself when it opens (so a screen reader
+   starts at its title); the box needs no ring for that. Controls inside keep
+   theirs. */
+.cloistr-modal:focus {
+  outline: none;
+}
+
 /* Login options */
 .cloistr-login-options {
   display: flex;
@@ -461,12 +468,19 @@
 }
 
 /* Bunker form */
-.cloistr-bunker-form {
+/* The sign-in and sign-up forms had no layout rule of their own, so their
+   labels, fields and the "I already have a Nostr key" toggle ran together
+   inline. Same stacked layout as the bunker form. */
+.cloistr-bunker-form,
+.cloistr-login-form,
+.cloistr-signup-form {
   display: flex;
   flex-direction: column;
   gap: var(--cloistr-space-md);
 }
 
+.cloistr-login-form label,
+.cloistr-signup-form label,
 .cloistr-bunker-form label {
   font-size: 0.875rem;
   font-weight: 500;
