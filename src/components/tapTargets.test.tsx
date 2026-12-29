@@ -144,7 +144,7 @@ describe('Sign In dialog', () => {
 
   it('has no "Get started at signer" link: creating an account here is the one sign-up path', () => {
     // On signer.cloistr.xyz itself that link pointed at the page you were on,
-    // and elsewhere it led to the same form as "New here? Create an account".
+    // and elsewhere it led to the same form as "Create an account".
     const m = open();
     expect(m.textContent).not.toContain('Get started at');
     expect(m.textContent).not.toContain("Don't have a Nostr identity?");
@@ -152,13 +152,13 @@ describe('Sign In dialog', () => {
     expect(hrefs).not.toContain(SIGNER);
   });
 
-  it('the sign-in choices themselves are unchanged', () => {
+  it('offers signing in first and creating an account second', () => {
     const m = open();
     expect([...m.querySelectorAll('.cloistr-login-options > button')].map((b) => b.textContent)).toEqual([
-      'Sign in with Cloistr',
-      'New here? Create an account',
+      'Sign in',
+      'Create an account',
     ]);
-    expect(m.querySelector('h2')!.textContent).toBe('Sign In');
+    expect(m.querySelector('h2')!.textContent).toBe('Sign in or create an account');
   });
 });
 

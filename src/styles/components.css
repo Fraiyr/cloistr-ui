@@ -409,6 +409,15 @@
   gap: var(--cloistr-space-sm);
 }
 
+/* One muted line under each sign-in choice saying what it is. */
+.cloistr-login-option-note {
+  margin: calc(-1 * var(--cloistr-space-xs)) 0 var(--cloistr-space-xs);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--cloistr-text-muted);
+  text-align: center;
+}
+
 /* Progressive-disclosure toggle for advanced login methods */
 .cloistr-login-more-toggle {
   display: block;

@@ -35,7 +35,7 @@ function Page() {
 
 async function signInWithExtension(key: Uint8Array) {
   extensionKey = key;
-  if (!find(/extension/i)) await act(async () => find(/other login/i)!.click());
+  if (!find(/extension/i)) await act(async () => find(/other ways to sign in/i)!.click());
   await act(async () => find(/extension/i)!.click());
   await wait(100);
 }

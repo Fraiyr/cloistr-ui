@@ -37,6 +37,12 @@ export interface LoginModalProps {
   mode?: 'connect' | 'session';
   /** Called in session mode on successful password login or signup */
   onSession?: (data: SessionData) => void | Promise<void>;
+  /**
+   * The screen the dialog opens on. 'method' (the default) is the choice
+   * between signing in and creating an account; 'signup' opens straight on
+   * "Create your account", for a page such as the signer's /register.
+   */
+  initialScreen?: 'method' | 'signup';
 }
 
 type Screen = 'method' | 'bunker' | 'login' | 'signup' | 'pending' | 'consent' | 'lightning' | 'lightning-confirm' | 'granted';
@@ -99,13 +105,18 @@ function LightningQr({ lnurl }: LightningQrProps) {
   return <canvas ref={canvasRef} className="cloistr-lightning-qr" />;
 }
 
-export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = 'connect', onSession }: LoginModalProps) {
+export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen }: LoginModalProps) {
   const signerUrl = signerUrlProp || getSignerUrl();
   const { connectNip07, connectNip46, connectViaNostrConnect, authState } = useNostrAuth();
   const { isNip07Available } = useAuthHelpers();
 
   // Navigation
-  const [screen, setScreen] = useState<Screen>('method');
+  const [screen, setScreen] = useState<Screen>(initialScreen ?? 'method');
+  // With initialScreen set, every opening starts there. Without it, the dialog
+  // keeps whatever screen it was on, as before.
+  useEffect(() => {
+    if (isOpen && initialScreen) setScreen(initialScreen);
+  }, [isOpen, initialScreen]);
   // Progressive disclosure: keep the method screen normie-simple (password +
   // "Login With Cloistr"); advanced methods (extension, bunker, passkey,
   // lightning) live behind an "Other login methods" toggle.
@@ -845,10 +856,10 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   const displayError = localError ?? authState.error;
 
   const titleMap: Record<Screen, string> = {
-    method: 'Sign In',
-    bunker: 'Bunker URL',
+    method: 'Sign in or create an account',
+    bunker: 'Remote signer',
     login: 'Sign in with Cloistr',
-    signup: 'Create Account',
+    signup: 'Create your account',
     pending: 'Connecting…',
     consent: 'Confirm Access',
     lightning: 'Sign in with Lightning',
@@ -872,7 +883,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           {/* ── Method selection ───────────────────────────────────────────── */}
           {screen === 'method' && (
             <>
-              {/* Primary method: "Sign in with Cloistr" IS username/password —
+              {/* Primary method: "Sign in" IS username/password —
                   the same Cloistr account everywhere. Extension / bunker /
                   passkey / lightning are separate options under "Other login
                   methods". (Same in session mode: the signer's own login is
@@ -883,15 +894,20 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                   onClick={() => { setLocalError(null); setScreen('login'); }}
                   disabled={authState.isConnecting}
                 >
-                  Sign in with Cloistr
+                  Sign in
                 </button>
+                <p className="cloistr-login-option-note">With your Cloistr username and password.</p>
                 <button
-                  className="cloistr-btn cloistr-btn-ghost"
+                  className="cloistr-btn cloistr-btn-secondary"
                   onClick={() => { setLocalError(null); setScreen('signup'); }}
                   disabled={authState.isConnecting}
                 >
-                  New here? Create an account
+                  Create an account
                 </button>
+                <p className="cloistr-login-option-note">
+                  Pick a username and password. We make your Nostr key and keep it in
+                  Cloistr&apos;s signer, so it works in every Cloistr app.
+                </p>
               </div>
 
               {/* Advanced methods — progressive disclosure so the default view
@@ -903,7 +919,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                 onClick={() => { setLocalError(null); setShowAdvanced((v) => !v); }}
                 disabled={authState.isConnecting}
               >
-                {showAdvanced ? 'Fewer options' : 'Other login methods'}
+                {showAdvanced ? 'Fewer ways to sign in' : 'Other ways to sign in'}
               </button>
               {showAdvanced && (
                 <div className="cloistr-login-options cloistr-login-options-advanced">
@@ -916,29 +932,45 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                       Passkey
                     </button>
                   )}
+                  {isPasskeyAvailable && (
+                    <p className="cloistr-login-option-note">
+                      The fingerprint, face or PIN you set up for Cloistr on this device.
+                    </p>
+                  )}
                   {isNip07Available && (
                     <button
                       className="cloistr-btn cloistr-btn-secondary"
                       onClick={handleNip07}
                       disabled={authState.isConnecting}
                     >
-                      {authState.isConnecting ? 'Connecting...' : 'Browser Extension (NIP-07)'}
+                      {authState.isConnecting ? 'Connecting...' : 'Browser extension'}
                     </button>
+                  )}
+                  {isNip07Available && (
+                    <p className="cloistr-login-option-note">
+                      A Nostr extension such as Alby or nos2x signs for you.
+                    </p>
                   )}
                   <button
                     className="cloistr-btn cloistr-btn-secondary"
                     onClick={() => { setLocalError(null); setScreen('bunker'); }}
                     disabled={authState.isConnecting}
                   >
-                    Bunker URL (NIP-46)
+                    Remote signer
                   </button>
+                  <p className="cloistr-login-option-note">
+                    Paste a bunker:// link from a signer app such as Amber or nsec.app.
+                  </p>
                   <button
                     className="cloistr-btn cloistr-btn-secondary"
                     onClick={handleLightningStart}
                     disabled={authState.isConnecting}
                   >
-                    Lightning
+                    Lightning wallet
                   </button>
+                  <p className="cloistr-login-option-note">
+                    Scan a code with a wallet that supports LNURL-auth.
+                  </p>
                 </div>
               )}
 
@@ -1050,7 +1082,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           {screen === 'signup' && (
             <form onSubmit={handleSignup} className="cloistr-signup-form">
               <p className="cloistr-login-help">
-                Create a Cloistr identity — a signing key is set up for you automatically.
+                Pick a username and password. We make your Nostr key for you.
               </p>
               <label htmlFor="su-username">Username</label>
               <input
@@ -1089,7 +1121,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                   onClick={() => setSu(s => ({ ...s, showImportKey: !s.showImportKey, importNsec: '' }))}
                   disabled={suBusy}
                 >
-                  {su.showImportKey ? 'Use a new key instead' : 'I already have a key'}
+                  {su.showImportKey ? 'Use a new key instead' : 'I already have a Nostr key'}
                 </button>
               </div>
               {su.showImportKey && (
@@ -1104,6 +1136,11 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                     placeholder="nsec1… or hex"
                     autoComplete="off"
                   />
+                  {/* import_nsec: the signer stores this private key and signs
+                      with it. Say so before anyone pastes one. */}
+                  <p className="cloistr-login-help cloistr-import-key-note">
+                    Cloistr&apos;s signer will keep this key and sign with it for you. Only paste it if you want that.
+                  </p>
                 </>
               )}
               {mode === 'session' && (

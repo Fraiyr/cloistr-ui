@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.56.0
+
+- Change: the Sign In dialog says what each choice is. Title "Sign In" is now "Sign in or create an account". "Sign in with Cloistr" is "Sign in"; "New here? Create an account" is "Create an account", a real secondary button; "Other login methods" is "Other ways to sign in"; "Browser Extension (NIP-07)" is "Browser extension"; "Bunker URL (NIP-46)" is "Remote signer"; "Lightning" is "Lightning wallet". Each has a muted line under it saying what it is. The sign-up screen is "Create your account", and "I already have a key" is "I already have a Nostr key", which now says that Cloistr's signer will keep a pasted key and sign with it.
+- Feature: `LoginModal` takes an optional `initialScreen: 'signup'`, which opens every time on "Create your account" (for the signer's /register). Without it, nothing changes.
+
 ## 0.55.0
 
 - Fix: every control in the shared header, footer and Sign In dialog has a hit area of at least 44x44 px, the minimum tap target. Measured at 390 px before: logo link 26 px tall, Apps 36, Sign In 39, user menu 38, theme toggle 29, footer Privacy / Terms / Source 16, dialog close 14x24, "Other login methods" 24, the Apps panel's theme buttons 26. Icons and text are unchanged. The header (72 px), footer (65 px) and dialog header (57 px) keep their height: their padding shrank by what the controls grew.
