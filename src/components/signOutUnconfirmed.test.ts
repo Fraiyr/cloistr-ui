@@ -92,7 +92,7 @@ async function signInWithExtension() {
     document.cookie = `cloistr_auth_method=nip07; domain=.cloistr.xyz; path=/; secure`;
     document.cookie = `cloistr_auth_pubkey=${PK_B}; domain=.cloistr.xyz; path=/; secure`;
   });
-  if (!find(/extension/i)) await act(async () => find(/other login/i)!.click());
+  if (!find(/extension/i)) await act(async () => find(/other ways to sign in/i)!.click());
   await act(async () => find(/extension/i)!.click());
   expect(m.auth.connectNip07).toHaveBeenCalled();
   await advance(0);
@@ -100,7 +100,7 @@ async function signInWithExtension() {
 
 /** Sign in to the signer with a password, through the same window. */
 async function signInWithPassword() {
-  if (!document.querySelector('input[type=password]')) await act(async () => find(/sign in with cloistr/i)!.click());
+  if (!document.querySelector('input[type=password]')) await act(async () => find(/^sign in$/i)!.click());
   const form = document.querySelector('input[type=password]')!.closest('form')!;
   await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(count(`${SIGNER}/api/v1/users/login`)).toBe(1);
