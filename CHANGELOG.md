@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.57.0
+
+- Feature: every app's shared header has the notification bell when someone is signed in. With no `NotificationProvider`, the bell links to Space's notifications page on the same site (`https://space.cloistr.xyz/notifications`, or the staging or self-hosted Space), with no badge, labelled "Notifications". Apps need to pass nothing. A provider still wins: Space keeps its unread-mention count and in-app link.
+- Feature: `NotificationState.unreadCount` is optional. Leave it out for a bell with no badge, labelled "Notifications". `NotificationBell` takes an optional `fallback`, used when no provider is mounted.
+- Change: the bell is signed-in only. Before, a provider's bell showed while signed out too.
+- Change: the app menu calls Stash "Stash", as the app and the front page do. It said "Files". The service id stays `files`.
+
 ## 0.56.1
 
 - Fix: the Sign In dialog's connecting step no longer shows the nostrconnect link with its one-time secret ("Nostrconnect URI: nostrconnect://…&secret=…", "Copy URI"). The link is behind "Advanced: use another signer app", masked there too (`secret=••••••`); "Copy link" still copies the real link for another signer app. If the clipboard refuses, it says so (not "Copied"), opens Advanced and offers "Show the full link" to copy by hand.

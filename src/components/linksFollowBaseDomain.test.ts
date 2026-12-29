@@ -89,7 +89,7 @@ describe('on production (cloistr.xyz): every URL exactly as before', () => {
         Signer: 'https://signer.cloistr.xyz',
         Space: 'https://space.cloistr.xyz',
         Pages: 'https://pages.cloistr.xyz',
-        Files: 'https://stash.cloistr.xyz',
+        Stash: 'https://stash.cloistr.xyz',
         Email: 'https://mail.cloistr.xyz',
         Tasks: 'https://tasks.cloistr.xyz',
         Vault: 'https://vault.cloistr.xyz',
@@ -121,7 +121,7 @@ describe('on staging (tasks.staging.cloistr.xyz, base domain from the hostname)'
         Signer: 'https://signer.staging.cloistr.xyz',
         Space: 'https://space.staging.cloistr.xyz',
         Pages: 'https://pages.staging.cloistr.xyz',
-        Files: 'https://stash.staging.cloistr.xyz',
+        Stash: 'https://stash.staging.cloistr.xyz',
         Email: 'https://mail.staging.cloistr.xyz',
         Tasks: 'https://tasks.staging.cloistr.xyz',
         Vault: 'https://vault.staging.cloistr.xyz',
@@ -162,7 +162,7 @@ describe('on a self-hosted domain with per-service overrides', () => {
       Signer: 'https://keys.example.org',
       Space: 'https://space.example.org',
       Pages: 'https://pages.example.org',
-      Files: 'https://drive.example.org',
+      Stash: 'https://drive.example.org',
       Email: 'https://mail.example.org',
       Tasks: 'https://tasks.example.org',
       Vault: 'https://vault.example.org',
@@ -226,7 +226,7 @@ describe('config overrides that are not http(s) URLs are ignored, as if unset', 
 
       it('tile falls back to the default host; a valid https override still wins', () => {
         const { tiles } = headerLinks();
-        expect(tiles.Files).toBe('https://stash.example.org');
+        expect(tiles.Stash).toBe('https://stash.example.org');
         expect(tiles.Home).toBe('https://example.org');
         expect(tiles.Signer).toBe('https://keys.example.org');
       });

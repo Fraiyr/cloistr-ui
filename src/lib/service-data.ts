@@ -12,7 +12,8 @@ export const defaultServices: Service[] = [
   { id: 'signer', name: 'Signer', url: 'https://signer.cloistr.xyz' },
   { id: 'space', name: 'Space', url: 'https://space.cloistr.xyz' },
   { id: 'pages', name: 'Pages', url: 'https://pages.cloistr.xyz' },
-  { id: 'files', name: 'Files', url: 'https://stash.cloistr.xyz' },
+  // The id stays 'files': apps pass it as activeServiceId.
+  { id: 'files', name: 'Stash', url: 'https://stash.cloistr.xyz' },
   { id: 'email', name: 'Email', url: 'https://mail.cloistr.xyz' },
   { id: 'tasks', name: 'Tasks', url: 'https://tasks.cloistr.xyz' },
   { id: 'vault', name: 'Vault', url: 'https://vault.cloistr.xyz' },
