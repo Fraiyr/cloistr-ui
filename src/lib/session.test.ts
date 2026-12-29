@@ -3,6 +3,7 @@ import {
   getSharedSession,
   saveSharedSession,
   clearSharedSession,
+  __resetSignOutWatch,
   setActivePubkeyCookie,
 } from './session.js';
 
@@ -41,6 +42,8 @@ function setWindowWith(hostname: string, config?: unknown, initialCookies?: stri
 }
 
 beforeEach(() => {
+  // Each test is a new page.
+  __resetSignOutWatch();
   delete (globalThis as any).window;
   delete (globalThis as any).document;
 });

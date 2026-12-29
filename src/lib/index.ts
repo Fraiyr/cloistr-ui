@@ -26,6 +26,7 @@ export {
   getActivePubkeyCookie,
   setActivePubkeyCookie,
   isSignedOut,
+  watchForSignOut,
 } from './session.js';
 export type { SharedSession, SessionTTL } from './session.js';
 export { endSignerSession, signerSessionReplaced } from './signOut.js';
@@ -49,6 +50,7 @@ export {
   classifySignerError,
   isRetryableSignerError,
   withSignerRetry,
+  SignedOutError,
   retryDelay,
   signerFailureMessage,
   RETRYABLE_CODES,

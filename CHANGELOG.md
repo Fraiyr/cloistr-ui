@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.58.1
+
+- Fix: an app restoring the shared session through its own code can no longer bring back someone who signed out, including when the sign-out lands while the restore or a reconnect is running (found in Space). The check compares what changed since the restore began, as cloistr-space's own fix does: a sign-out stamped since then (new `signed_out_at` cookie, written by every sign-out and never cleared), the unconfirmed-sign-out marker newly set, or the shared session newly gone. The marker alone cannot say: it goes once the signer confirms, and stays after a later bunker or extension sign-in. A sign-in on the page after the restore began owns the session.
+  - `saveSharedSession()` refuses, returning `false` (it returned nothing), when someone signed out since the page last read or wrote the session.
+  - `withSignerRetry()` rejects with the new `SignedOutError` (code `SIGNED_OUT`, terminal) when a sign-out happens while it runs, and makes no further attempt.
+  - New `watchForSignOut()`: call it as a restore begins; the returned check is false once someone has signed out since. For an app's own state (its saved login, its signer).
+  - Unchanged: `getSharedSession()` still returns a session while a sign-out is unconfirmed, so a bunker or extension sign-in made after it survives a reload.
+
 ## 0.58.0
 
 - Feature: an install with no Space sets `services: { space: '' }` in its runtime config. The app menu then has no Space tile, and the shared bell's link to Space's notifications is not drawn; an app's own `NotificationProvider` still draws its bell. An empty value (or only spaces) hides any service's tile the same way. Unset keeps the default. Before, an empty value was ignored and the tile and bell pointed at `space.<base domain>`.

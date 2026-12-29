@@ -37,6 +37,9 @@ vi.mock('../auth/index.js', () => ({
 }));
 
 vi.mock('./session.js', () => ({
+  noteSignIn: () => {},
+  noteSignOut: () => {},
+  watchForSignOut: () => () => true,
   isSignedOut: () => false,
   clearSignedOut: () => {},
   isCloistrDomain: () => true,

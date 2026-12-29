@@ -52,6 +52,7 @@ function getCookieKeys() {
     TTL: `${prefix}_session_ttl`,
     ACTIVE_PUBKEY: `${prefix}_auth_active_pubkey`,
     SIGNED_OUT: `${prefix}_signed_out`,
+    SIGNED_OUT_AT: `${prefix}_signed_out_at`,
   };
 }
 
@@ -179,7 +180,13 @@ function deleteCookie(name: string): void {
 /**
  * Save session to cross-domain cookies
  */
-export function saveSharedSession(session: SharedSession): void {
+export function saveSharedSession(session: SharedSession): boolean {
+  // A restore or reconnect that began before a sign-out must not write the
+  // session back: every app would then sign the person straight back in.
+  if (sessionSeen !== null && signOutSeenSince(sessionSeen)) {
+    console.warn('[@cloistr/ui] Not saving the shared session: signed out since this page restored it.');
+    return false;
+  }
   setCookie(getCookieKeys().METHOD, session.method);
   setCookie(getCookieKeys().PUBKEY, session.pubkey);
 
@@ -188,12 +195,22 @@ export function saveSharedSession(session: SharedSession): void {
   } else {
     deleteCookie(getCookieKeys().BUNKER);
   }
+  sessionSeen = snapshot(true);
+  return true;
 }
 
 /**
- * Get shared session from cookies
+ * Get shared session from cookies. Not refused while a sign-out is
+ * unconfirmed: that marker stays after a later bunker or extension sign-in,
+ * whose session must survive a reload. See "No restore after a sign-out".
  */
 export function getSharedSession(): SharedSession | null {
+  const session = readSharedSession();
+  if (session) sessionSeen = snapshot(true);
+  return session;
+}
+
+function readSharedSession(): SharedSession | null {
   const method = getCookie(getCookieKeys().METHOD) as AuthMethod | null;
   const pubkey = getCookie(getCookieKeys().PUBKEY);
 
@@ -271,6 +288,133 @@ export function isSignedOut(): boolean {
 
 export function clearSignedOut(): void {
   deleteCookie(getCookieKeys().SIGNED_OUT);
+}
+
+function signOutUnconfirmedHere(): boolean {
+  try {
+    return isSignedOut();
+  } catch {
+    return false;
+  }
+}
+
+// ── No restore after a sign-out ──────────────────────────────────────────────
+//
+// An app's own restore reads the shared session, connects the signer for some
+// seconds, then writes the session back. A sign-out in between (this tab or
+// another) must win. Every sign-out stamps a time in a cookie all apps see
+// (`signed_out_at`, never cleared: unlike `signed_out` it must outlive the
+// signer's confirmation). A write is refused when a sign-out was stamped after
+// this page last saw or wrote the session, unless a sign-in on this page came
+// after that sign-out.
+
+/** Last time used on this page; same-page events stay strictly ordered. */
+let lastTick = 0;
+const now = (): number => (lastTick = Math.max(Date.now(), lastTick));
+const tick = (): number => (lastTick = Math.max(Date.now(), lastTick + 1));
+let signedInAt = 0;
+
+/** How things stood at a point in time, to compare against later. */
+interface SessionSnapshot {
+  at: number;
+  /** The unconfirmed-sign-out marker was already set. */
+  marked: boolean;
+  /** A shared session was in the cookies. */
+  shared: boolean;
+}
+
+/** When this page last read a session from, or wrote one to, the cookies. */
+let sessionSeen: SessionSnapshot | null = null;
+
+function snapshot(shared: boolean): SessionSnapshot {
+  return { at: now(), marked: signOutUnconfirmedHere(), shared };
+}
+
+/**
+ * Has anyone signed out since `since`, here or in another Cloistr app?
+ * Compares what CHANGED, as cloistr-space does: the marker alone cannot say,
+ * because it goes the moment the signer confirms (maybe before a slow
+ * reconnect ends) and stays after a later bunker or extension sign-in. Signs:
+ * a sign-out stamped after `since`; the marker newly set; the shared session
+ * newly gone. A sign-in on this page after `since` owns the session, unless a
+ * sign-out was stamped after it.
+ */
+function signOutSeenSince(since: SessionSnapshot): boolean {
+  if (signedOutSince(since.at)) return true;
+  if (signedInAt > since.at) return false;
+  if (!since.marked && signOutUnconfirmedHere()) return true;
+  if (since.shared && readSharedSessionQuietly() === null) return true;
+  return false;
+}
+
+function readSharedSessionQuietly(): SharedSession | null {
+  try {
+    return readSharedSession();
+  } catch {
+    return null;
+  }
+}
+
+/** Test seam: forget what this page has seen, as a new page would. */
+export function __resetSignOutWatch(): void {
+  lastTick = 0;
+  signedInAt = 0;
+  signedOutHereAt = 0;
+  sessionSeen = null;
+}
+
+/**
+ * Start watching for a sign-out, e.g. as a restore or reconnect begins. The
+ * returned check is false once someone has signed out since, here or in
+ * another Cloistr app; then let go of whatever the reconnect produced.
+ */
+export function watchForSignOut(): () => boolean {
+  const since = snapshot(readSharedSessionQuietly() !== null);
+  return () => !signOutSeenSince(since);
+}
+let signedOutHereAt = 0;
+
+/** The latest sign-out in this browser, from any tab, or 0. */
+export function signedOutAt(): number {
+  let fromCookie = 0;
+  try {
+    const v = Number(getCookie(getCookieKeys().SIGNED_OUT_AT));
+    if (Number.isFinite(v)) fromCookie = v;
+  } catch {
+    // No config: this page's own sign-outs still count.
+  }
+  return Math.max(fromCookie, signedOutHereAt);
+}
+
+/** Record a sign-out for every tab and app. Called by endSignerSession. */
+export function noteSignOut(): void {
+  signedOutHereAt = tick();
+  if (!isBrowser()) return;
+  try {
+    document.cookie = buildCookieWithMaxAge(
+      getCookieKeys().SIGNED_OUT_AT,
+      String(signedOutHereAt),
+      SESSION_TTL_OPTIONS.never,
+    );
+  } catch {
+    // Unconfigured: the page-local record above still applies.
+  }
+}
+
+/** Record a sign-in on this page: a later save is a new session, not a restore. */
+export function noteSignIn(): void {
+  signedInAt = tick();
+}
+
+/** A point in time to pass to signedOutSince later. */
+export function sessionMark(): number {
+  return now();
+}
+
+/** True if a sign-out happened after `mark` and no sign-in on this page followed it. */
+export function signedOutSince(mark: number): boolean {
+  const out = signedOutAt();
+  return out > mark && signedInAt < out;
 }
 
 /**
