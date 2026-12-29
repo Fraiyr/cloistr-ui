@@ -187,6 +187,12 @@ export function saveSharedSession(session: SharedSession): boolean {
     console.warn('[@cloistr/ui] Not saving the shared session: signed out since this page restored it.');
     return false;
   }
+  // Allowed only because of a sign-in still under way? Then that attempt owns
+  // this save: if it is abandoned, the session goes with it.
+  if (sessionSeen !== null && openAttempts.size > 0) {
+    const before = Math.min(...[...openAttempts].map((a) => a.prev));
+    if (signOutSeenSince(sessionSeen, before)) for (const a of openAttempts) a.enabledSave = true;
+  }
   setCookie(getCookieKeys().METHOD, session.method);
   setCookie(getCookieKeys().PUBKEY, session.pubkey);
 
@@ -339,9 +345,9 @@ function snapshot(shared: boolean): SessionSnapshot {
  * newly gone. A sign-in on this page after `since` owns the session, unless a
  * sign-out was stamped after it.
  */
-function signOutSeenSince(since: SessionSnapshot): boolean {
-  if (signedOutSince(since.at)) return true;
-  if (signedInAt > since.at) return false;
+function signOutSeenSince(since: SessionSnapshot, signIn: number = signedInAt): boolean {
+  if (signedOutSince(since.at, signIn)) return true;
+  if (signIn > since.at) return false;
   if (!since.marked && signOutUnconfirmedHere()) return true;
   if (since.shared && readSharedSessionQuietly() === null) return true;
   return false;
@@ -361,6 +367,7 @@ export function __resetSignOutWatch(): void {
   signedInAt = 0;
   signedOutHereAt = 0;
   sessionSeen = null;
+  openAttempts.clear();
 }
 
 /**
@@ -420,6 +427,8 @@ export function noteSignOut(): void {
  */
 export function noteSignIn(): void {
   signedInAt = tick();
+  // A sign-in that finished: the attempts under way are no longer in doubt.
+  openAttempts.clear();
 }
 
 /** A point in time to pass to signedOutSince later. */
@@ -428,9 +437,60 @@ export function sessionMark(): number {
 }
 
 /** True if a sign-out happened after `mark` and no sign-in on this page followed it. */
-export function signedOutSince(mark: number): boolean {
+export function signedOutSince(mark: number, signIn: number = signedInAt): boolean {
   const out = signedOutAt();
-  return out > mark && signedInAt < out;
+  return out > mark && signIn < out;
+}
+
+/** A sign-in the person started and that has not finished yet. */
+export interface SignInAttempt {
+  /** It worked: its record stays. */
+  done(): void;
+  /**
+   * Cancelled or failed: its record goes, and if a save went through only
+   * because of it (an old restore finishing meanwhile), that session goes too.
+   */
+  abandon(): void;
+}
+
+interface OpenAttempt {
+  at: number;
+  /** signedInAt before this attempt. */
+  prev: number;
+  /** A save went through that this attempt's record alone allowed. */
+  enabledSave: boolean;
+}
+const openAttempts = new Set<OpenAttempt>();
+
+/**
+ * Record a sign-in the person has just STARTED (see noteSignIn for why the
+ * start). Tied to the attempt: abandon() withdraws it, so a cancelled sign-in
+ * or a wrong password does not let an old restore write the session back.
+ */
+export function beginSignIn(): SignInAttempt {
+  const me: OpenAttempt = { at: 0, prev: signedInAt, enabledSave: false };
+  signedInAt = me.at = tick();
+  openAttempts.add(me);
+  return {
+    done() {
+      openAttempts.delete(me);
+    },
+    abandon() {
+      if (!openAttempts.delete(me)) return;
+      if (signedInAt === me.at) {
+        // Back to the newest record that still stands.
+        signedInAt = Math.max(me.prev, ...[...openAttempts].map((a) => a.at));
+      }
+      if (me.enabledSave) {
+        try {
+          clearSharedSession();
+        } catch {
+          // Unconfigured: nothing was written either.
+        }
+        sessionSeen = null;
+      }
+    },
+  };
 }
 
 /**

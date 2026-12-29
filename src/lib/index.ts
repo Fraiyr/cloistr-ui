@@ -28,8 +28,9 @@ export {
   isSignedOut,
   watchForSignOut,
   noteSignIn,
+  beginSignIn,
 } from './session.js';
-export type { SharedSession, SessionTTL } from './session.js';
+export type { SharedSession, SessionTTL, SignInAttempt } from './session.js';
 export { endSignerSession, signerSessionReplaced } from './signOut.js';
 // Note: AuthMethod type is exported from './auth' (via collab-common)
 

@@ -55,7 +55,7 @@ import {
   renewSession,
   hasSharedSession,
   isSignedOut,
-  noteSignIn,
+  beginSignIn,
 } from '../lib/session.js';
 import type { SharedSession } from '../lib/session.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
@@ -583,7 +583,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   );
 
   const loginWithExtension = useCallback(async () => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    // Recorded from the start (the exchange saves the shared session before it
+    // returns), withdrawn if it fails: lib/session.ts beginSignIn.
+    const attempt = beginSignIn();
     setLoading(true);
     setAuthError(null);
 
@@ -595,7 +597,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       const signer = await connectNip07();
       await performBackendAuth(signer);
       signedInWithoutSignerSession(config.signerUrl);
+      attempt.done();
     } catch (error) {
+      attempt.abandon();
       const message = error instanceof Error ? error.message : 'Login failed';
       setAuthError(message);
       throw error;
@@ -606,7 +610,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
   const loginWithBunker = useCallback(
     async (bunkerUrl: string) => {
-      noteSignIn(); // the person started a sign-in: see lib/session.ts
+      const attempt = beginSignIn();
       setLoading(true);
       setAuthError(null);
 
@@ -621,7 +625,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
           pubkey: user?.pubkey || '',
           bunkerUrl,
         });
+        attempt.done();
       } catch (error) {
+        attempt.abandon();
         const message = error instanceof Error ? error.message : 'Bunker login failed';
         setAuthError(message);
         throw error;

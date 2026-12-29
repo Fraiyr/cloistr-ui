@@ -38,6 +38,7 @@ vi.mock('./SharedAuthProvider.js', async () => {
 vi.mock('../lib/useSignerSessionHint.js', () => ({ useSignerSessionHint: () => 'none' }));
 vi.mock('../lib/keySwitcher.js', () => ({ useKeySwitcherBootstrap: () => m.keys }));
 vi.mock('../lib/session.js', () => ({
+  beginSignIn: () => ({ done() {}, abandon() {} }),
   noteSignIn: () => {},
   noteSignOut: () => {},
   watchForSignOut: () => () => true,

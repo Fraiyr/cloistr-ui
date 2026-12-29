@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
-import { noteSignIn } from '../lib/session.js';
+import { beginSignIn, type SignInAttempt } from '../lib/session.js';
 import QRCode from 'qrcode';
 import type { NostrConnectSession } from '@cloistr/auth';
 import {
@@ -130,6 +130,18 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // A real modal dialog: focus moves in when it opens, Tab stays inside,
   // Escape closes it, and closing gives focus back to what had it before.
+  // The sign-in the person started here, until it works or is given up. A
+  // failure or Cancel withdraws its record (lib/session.ts beginSignIn).
+  const signInRef = useRef<SignInAttempt | null>(null);
+  useEffect(() => {
+    if (!isOpen && signInRef.current) {
+      // Closed without Cancel: the sign-in finished.
+      signInRef.current.done();
+      signInRef.current = null;
+    }
+  }, [isOpen]);
+  useEffect(() => () => signInRef.current?.done(), []);
+
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   // What Escape does: set below to `dismiss` once the dialog is open.
@@ -247,6 +259,13 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // Local error (form-level; distinct from authState.error which is auth-layer)
   const [localError, setLocalError] = useState<string | null>(null);
+  // A sign-in that fails (an error is shown) withdraws its record.
+  useEffect(() => {
+    if ((localError || authState.error) && signInRef.current) {
+      signInRef.current.abandon();
+      signInRef.current = null;
+    }
+  }, [localError, authState.error]);
 
   // Ref to the active nostrconnect session so goBack() can abort it.
   const nostrConnectSessionRef = useRef<{ cancel(): void } | null>(null);
@@ -272,8 +291,18 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     }
   };
 
+  const startSignIn = () => {
+    signInRef.current?.abandon();
+    signInRef.current = beginSignIn();
+  };
+  const abandonSignIn = () => {
+    signInRef.current?.abandon();
+    signInRef.current = null;
+  };
+
   /** End the sign-in under way: its session is cancelled and its late results ignored. */
   const endAttempt = () => {
+    abandonSignIn();
     nostrConnectSessionRef.current?.cancel();
     nostrConnectSessionRef.current = null;
     attemptRef.current++;
@@ -359,7 +388,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   const handleNip07 = async () => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     setLocalError(null);
     await connectNip07();
     signedInWithoutSignerSession(signerUrl);
@@ -367,7 +396,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   const handleBunkerSubmit = async (e: React.FormEvent) => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     e.preventDefault();
     setLocalError(null);
     if (isValidBunkerUrl(bunkerUrl)) {
@@ -388,7 +417,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   //    - 401                     → session expired mid-flight → show manual paste.
   //    - error                   → surface error message.
   const handleLoginWithCloistr = async () => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     const attempt = ++attemptRef.current;
     retryRef.current = () => handleLoginWithCloistr();
     await loginWithCloistrAttempt(attempt);
@@ -499,7 +528,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // then resolves the signing key + auto-approves nostrconnect — identical to
   // the password path, no key material handled client-side.
   const handlePasskeyLogin = async () => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     setLocalError(null);
     if (!isPasskeyAvailable) {
       setLocalError('Passkeys are not supported in this browser');
@@ -628,7 +657,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   //    - success  → cookie is set; run SSO tail (or onClose in session mode)
   //    - expired  → stop, show inline error
   const handleLightningStart = async () => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     dropPendingSignOuts();
     setLocalError(null);
     try {
@@ -661,7 +690,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // Lightning link-CSRF defence: the signer flags an unconfirmed wallet key
   // so the victim can reject a bind to the attacker's account.
   const handleLightningConfirm = async (confirm: boolean) => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     if (!lightningSessionId || lightningConfirmBusy) return;
     setLocalError(null);
     setLightningConfirmBusy(true);
@@ -741,7 +770,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // Consent approval: re-POST to /nostrconnect/session with consent:true.
   const handleConsentApprove = async () => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     if (!consentUri || !consentKeyId) return;
     setConsentBusy(true);
     setLocalError(null);
@@ -774,7 +803,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // In 'session' mode: returns the JWT to the caller via onSession().
   // In 'connect' mode: POST /users/login → GET /keys → connectViaNostrConnect auto-approved.
   const handleLogin = async (e?: React.FormEvent, creds?: { username: string; password: string }) => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     e?.preventDefault();
     const c = creds ?? { username: lf.username, password: lf.password };
     const attempt = ++attemptRef.current;
@@ -881,7 +910,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // In 'connect' mode: → GET /keys → connectViaNostrConnect auto-approved.
   // Supports optional import_nsec for users who already have a Nostr key.
   const handleSignup = async (e: React.FormEvent) => {
-    noteSignIn(); // the person started a sign-in: see lib/session.ts
+    startSignIn();
     e.preventDefault();
     setLocalError(null);
     if (su.password !== su.passwordConfirm) {

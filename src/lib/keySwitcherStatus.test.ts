@@ -37,6 +37,7 @@ vi.mock('../auth/index.js', () => ({
 }));
 
 vi.mock('./session.js', () => ({
+  beginSignIn: () => ({ done() {}, abandon() {} }),
   noteSignIn: () => {},
   noteSignOut: () => {},
   watchForSignOut: () => () => true,

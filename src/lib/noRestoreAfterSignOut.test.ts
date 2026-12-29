@@ -192,6 +192,60 @@ describe('a slow reconnect when the signer confirms the sign-out before it ends'
   });
 });
 
+describe('a sign-in that is started and then abandoned', () => {
+  /** Signed in, a restore reads the session, then the person signs out. */
+  async function signedOutWithOldRestoreRunning() {
+    session.saveSharedSession(saved());
+    session.getSharedSession();
+    await signOut.endSignerSession(SIGNER);
+  }
+
+  it('cancelled or failed before the old restore finishes: the restore is still refused', async () => {
+    await signedOutWithOldRestoreRunning();
+    const attempt = session.beginSignIn();
+    attempt.abandon(); // Cancel, or a wrong password
+    expect(session.saveSharedSession(saved())).toBe(false);
+    expect(session.getSharedSession()).toBeNull();
+  });
+
+  it('the old restore finishes while it is under way, then it fails: that session is cleared', async () => {
+    await signedOutWithOldRestoreRunning();
+    const attempt = session.beginSignIn();
+    expect(session.saveSharedSession(saved()), 'allowed while the sign-in is under way').toBe(true);
+    attempt.abandon();
+    expect(session.getSharedSession()).toBeNull();
+    expect(cookies.has('cloistr_auth_pubkey')).toBe(false);
+  });
+
+  it('a sign-in that works keeps its session', async () => {
+    await signedOutWithOldRestoreRunning();
+    const attempt = session.beginSignIn();
+    expect(session.saveSharedSession(saved())).toBe(true);
+    attempt.done();
+    expect(session.getSharedSession()?.pubkey).toBe(PUBKEY);
+    expect(session.saveSharedSession(saved()), 'a later renewal').toBe(true);
+  });
+
+  it('a finished sign-in (noteSignIn) is not undone by abandoning an older attempt', async () => {
+    await signedOutWithOldRestoreRunning();
+    const older = session.beginSignIn();
+    signOut.signerSessionReplaced(); // a password sign-in completed
+    expect(session.saveSharedSession(saved())).toBe(true);
+    older.abandon();
+    expect(session.getSharedSession()?.pubkey).toBe(PUBKEY);
+  });
+
+  it('abandoning an older attempt leaves a newer one standing', async () => {
+    await signedOutWithOldRestoreRunning();
+    const first = session.beginSignIn();
+    const second = session.beginSignIn();
+    first.abandon();
+    expect(session.saveSharedSession(saved())).toBe(true);
+    second.done();
+    expect(session.getSharedSession()?.pubkey).toBe(PUBKEY);
+  });
+});
+
 describe('a forged sign-out stamp', () => {
   // signed_out_at lives on .cloistr.xyz, so any subdomain can set it. A stamp
   // far in the future must not lock this browser out of every sign-in.
