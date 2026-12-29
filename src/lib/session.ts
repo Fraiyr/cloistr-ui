@@ -409,7 +409,15 @@ export function noteSignOut(): void {
   }
 }
 
-/** Record a sign-in on this page: a later save is a new session, not a restore. */
+/**
+ * Record that the person STARTED a sign-in on this page: a later save is a new
+ * session, not a restore. Call it when the sign-in starts, not when it ends:
+ * the shared session can be saved (SharedAuthProvider's connect effect, a
+ * backend exchange) before the code after the sign-in's await runs. A
+ * sign-out during the sign-in still wins, its stamp being later. Every
+ * sign-in in LoginModal and BackendAuthProvider calls it; an app with its own
+ * sign-in UI must too.
+ */
 export function noteSignIn(): void {
   signedInAt = tick();
 }

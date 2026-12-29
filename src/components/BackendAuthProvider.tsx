@@ -55,6 +55,7 @@ import {
   renewSession,
   hasSharedSession,
   isSignedOut,
+  noteSignIn,
 } from '../lib/session.js';
 import type { SharedSession } from '../lib/session.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
@@ -582,6 +583,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   );
 
   const loginWithExtension = useCallback(async () => {
+    noteSignIn(); // the person started a sign-in: see lib/session.ts
     setLoading(true);
     setAuthError(null);
 
@@ -604,6 +606,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
   const loginWithBunker = useCallback(
     async (bunkerUrl: string) => {
+      noteSignIn(); // the person started a sign-in: see lib/session.ts
       setLoading(true);
       setAuthError(null);
 

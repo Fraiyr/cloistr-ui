@@ -27,6 +27,7 @@ export {
   setActivePubkeyCookie,
   isSignedOut,
   watchForSignOut,
+  noteSignIn,
 } from './session.js';
 export type { SharedSession, SessionTTL } from './session.js';
 export { endSignerSession, signerSessionReplaced } from './signOut.js';
