@@ -293,11 +293,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     }
   };
 
+  // A step of a sign-in already under way (Approve on the consent screen, the
+  // connect after a passkey or Lightning, Try again) CONTINUES it: same
+  // record, and its connect link is left alone, since that link may be the
+  // very one being approved. Only Cancel, closing or a failure ends it.
   const startSignIn = () => {
-    // A new attempt replaces the last one, and its connect link.
-    nostrConnectSessionRef.current?.cancel();
-    nostrConnectSessionRef.current = null;
-    signInRef.current?.abandon();
+    if (signInRef.current) return;
     signInRef.current = beginSignIn();
   };
   const abandonSignIn = () => {
@@ -533,12 +534,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // then resolves the signing key + auto-approves nostrconnect — identical to
   // the password path, no key material handled client-side.
   const handlePasskeyLogin = async () => {
-    startSignIn();
     setLocalError(null);
     if (!isPasskeyAvailable) {
       setLocalError('Passkeys are not supported in this browser');
       return;
     }
+    startSignIn();
     dropPendingSignOuts();
     try {
       const api = `${signerUrl}/api/v1`;
@@ -695,8 +696,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // Lightning link-CSRF defence: the signer flags an unconfirmed wallet key
   // so the victim can reject a bind to the attacker's account.
   const handleLightningConfirm = async (confirm: boolean) => {
-    startSignIn();
     if (!lightningSessionId || lightningConfirmBusy) return;
+    startSignIn();
     setLocalError(null);
     setLightningConfirmBusy(true);
     try {
@@ -774,8 +775,9 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   // Consent approval: re-POST to /nostrconnect/session with consent:true.
+  // Continues the sign-in under way: no startSignIn, which must not touch the
+  // connect session this approves.
   const handleConsentApprove = async () => {
-    startSignIn();
     if (!consentUri || !consentKeyId) return;
     setConsentBusy(true);
     setLocalError(null);
@@ -915,13 +917,13 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // In 'connect' mode: → GET /keys → connectViaNostrConnect auto-approved.
   // Supports optional import_nsec for users who already have a Nostr key.
   const handleSignup = async (e: React.FormEvent) => {
-    startSignIn();
     e.preventDefault();
     setLocalError(null);
     if (su.password !== su.passwordConfirm) {
       setLocalError('Passwords do not match');
       return;
     }
+    startSignIn();
     setSuBusy(true);
     try {
       const api = `${signerUrl}/api/v1`;
