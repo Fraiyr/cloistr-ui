@@ -14,7 +14,7 @@
 ## 0.56.1
 
 - Fix: the Sign In dialog's connecting step no longer shows the nostrconnect link with its one-time secret ("Nostrconnect URI: nostrconnect://…&secret=…", "Copy URI"). The link is behind "Advanced: use another signer app", masked there too (`secret=••••••`); "Copy link" still copies the real link for another signer app. If the clipboard refuses, it says so (not "Copied"), opens Advanced and offers "Show the full link" to copy by hand.
-- Fix: when that step fails or times out, the dialog says "Signing in didn't finish." under the error, with Try again, instead of "Connecting your identity…". Try again re-runs the step: the same sign-in, or, after creating an account, signing in with it. Success is judged from the attempt's own session, so a failure no longer closes the dialog unseen. One Try again runs at a time, and a result from an older or cancelled attempt is ignored. Cancel forgets the retry (it held the password).
+- Fix: when that step fails or times out, the dialog says "Signing in didn't finish." under the error, with Try again, instead of "Connecting your identity…". Try again re-runs the step: the same sign-in, or, after creating an account, signing in with it. Success is judged from the attempt's own session, so a failure no longer closes the dialog unseen. One Try again runs at a time, and a result from an older or cancelled attempt is ignored. A connect that starts after Cancel (for example a Try again still checking the password) is cancelled and no longer brings back the connecting or consent screen. Cancel forgets the retry (it held the password).
 - Fix: a pasted bunker:// link is masked in its field (it carries a secret).
 
 ## 0.56.0

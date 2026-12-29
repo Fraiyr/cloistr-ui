@@ -40,6 +40,8 @@ const URI = `nostrconnect://a1b2c3?relay=wss%3A%2F%2Frelay.test&secret=${SECRET}
 interface Attempt {
   approve: () => void;
   fail: (message: string) => void;
+  /** The dialog called session.cancel(). */
+  cancelled: boolean;
 }
 let attempts: Attempt[] = [];
 
@@ -53,8 +55,15 @@ const connectViaNostrConnect = vi.fn(
       fail = rej;
     });
     approved.catch(() => {});
-    attempts.push({ approve: () => approve(), fail: (m) => fail(new Error(m)) });
-    onUri(URI, { approved, cancel: () => fail(new Error('Cancelled')) });
+    const a: Attempt = { approve: () => approve(), fail: (m) => fail(new Error(m)), cancelled: false };
+    attempts.push(a);
+    onUri(URI, {
+      approved,
+      cancel: () => {
+        a.cancelled = true;
+        fail(new Error('Cancelled'));
+      },
+    });
     try {
       await approved;
       authStateMock.isConnected = true;
@@ -282,6 +291,36 @@ describe('when connecting fails', () => {
     await flush();
     expect(onClose).not.toHaveBeenCalled();
     expect(button('Try again')).toBeUndefined();
+  });
+});
+
+describe('Cancel while a sign-in is still starting', () => {
+  it('a Try again cancelled before its connect starts does not reopen "Connecting", and its session is cancelled', async () => {
+    await signInWithPassword();
+    await act(async () => attempts[0].fail('Connection timed out'));
+    await flush();
+    // Hold Try again's password check, so Cancel lands before its connect starts.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: unknown) => {
+      if (String(url).endsWith('/users/login')) await held;
+      return base(url, init);
+    });
+    await act(async () => {
+      button('Try again')!.click();
+    });
+    await act(async () => button('Cancel')!.click());
+    expect(modal().querySelector('h2')!.textContent).toBe('Sign in or create an account');
+
+    await act(async () => release());
+    await flush();
+    await flush();
+    expect(modal().querySelector('h2')!.textContent, 'still on the first screen').toBe('Sign in or create an account');
+    expect(modal().textContent).not.toContain('Connecting your identity');
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].cancelled, 'the late session is cancelled').toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
