@@ -616,13 +616,17 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
       try {
         const signer = await connectNip46({ bunkerUrl });
+        // The key from the signer itself: `user` in this callback is from the
+        // render that created it, null on a first sign-in, which saved an
+        // empty pubkey and so no shared session at all.
+        const pubkey = await signer.getPublicKey();
         await performBackendAuth(signer);
         signedInWithoutSignerSession(config.signerUrl);
 
         // Save bunker URL to shared session
         saveSharedSession({
           method: 'nip46',
-          pubkey: user?.pubkey || '',
+          pubkey,
           bunkerUrl,
         });
         attempt.done();
@@ -635,7 +639,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         setLoading(false);
       }
     },
-    [config.signerUrl, performBackendAuth, user?.pubkey]
+    [config.signerUrl, performBackendAuth]
   );
 
   /**
