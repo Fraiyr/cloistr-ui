@@ -131,8 +131,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // Escape closes it, and closing gives focus back to what had it before.
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  // What Escape does: set below to `dismiss` once the dialog is open.
+  const dismissRef = useRef(onClose);
   useEffect(() => {
     if (!isOpen) return;
     const before = document.activeElement as HTMLElement | null;
@@ -140,7 +140,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onCloseRef.current();
+        dismissRef.current();
       }
     };
     document.addEventListener('keydown', onKey);
@@ -271,11 +271,16 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     }
   };
 
-  const goBack = () => {
+  /** End the sign-in under way: its session is cancelled and its late results ignored. */
+  const endAttempt = () => {
     nostrConnectSessionRef.current?.cancel();
     nostrConnectSessionRef.current = null;
     attemptRef.current++;
     retryRef.current = null;
+  };
+
+  const goBack = () => {
+    endAttempt();
     setCopyFailed(false);
     setShowFullLink(false);
     setAdvancedOpen(false);
@@ -305,6 +310,17 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     setLightningSessionId(null);
     setLightningConfirmUsername(null);
   };
+
+  // Closing (X, Escape, a click outside) ends a sign-in under way exactly as
+  // Cancel does. From the connecting or consent step it also goes back to the
+  // first screen, so reopening never shows a dead "Connecting". Any other
+  // screen is kept, as before.
+  const dismiss = () => {
+    if (screen === 'pending' || screen === 'consent') goBack();
+    else endAttempt();
+    onClose();
+  };
+  dismissRef.current = dismiss;
 
   // ── Auth handlers ─────────────────────────────────────────────────────────
 
@@ -971,7 +987,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   const handleBackdropClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose();
+    if (e.target === e.currentTarget) dismiss();
   };
 
   const displayError = localError ?? authState.error;
@@ -1001,7 +1017,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       >
         <div className="cloistr-modal-header">
           <h2 id={titleId}>{titleMap[screen]}</h2>
-          <button className="cloistr-modal-close" onClick={onClose} aria-label="Close">
+          <button className="cloistr-modal-close" onClick={dismiss} aria-label="Close">
             ×
           </button>
         </div>
