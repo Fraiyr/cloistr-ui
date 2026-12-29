@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import QRCode from 'qrcode';
+import type { NostrConnectSession } from '@cloistr/auth';
 import {
   dropPendingSignOuts,
   signedInWithoutSignerSession,
@@ -180,7 +181,20 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // Shared pending state (nostrconnect URI)
   const [nostrConnectUri, setNostrConnectUri] = useState<string | null>(null);
   // Re-runs whatever started the connecting step, for its Try again.
-  const retryRef = useRef<(() => void) | null>(null);
+  const retryRef = useRef<(() => Promise<void>) | null>(null);
+  // Every connect attempt takes a number. A result that arrives after a newer
+  // attempt started, or after Cancel, belongs to an attempt nobody is waiting
+  // for: it must not close the dialog, show an error, or clear a new sign-in.
+  const attemptRef = useRef(0);
+  const live = (attempt: number) => attempt === attemptRef.current;
+  // One Try again at a time: a second click while one runs does nothing.
+  const retryingRef = useRef(false);
+  const [retrying, setRetrying] = useState(false);
+  // Copying the link can fail (clipboard refused). Then say so, open Advanced
+  // and offer to show the full link so it can be copied by hand.
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [showFullLink, setShowFullLink] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Bunker form
@@ -260,6 +274,11 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   const goBack = () => {
     nostrConnectSessionRef.current?.cancel();
     nostrConnectSessionRef.current = null;
+    attemptRef.current++;
+    retryRef.current = null;
+    setCopyFailed(false);
+    setShowFullLink(false);
+    setAdvancedOpen(false);
     stopLightningPoll();
     setScreen('method');
     setBunkerUrl('');
@@ -289,6 +308,23 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // ── Auth handlers ─────────────────────────────────────────────────────────
 
+  /**
+   * connectViaNostrConnect, answering whether this attempt's own session was
+   * approved. The hook reports failure only through authState, and the copy of
+   * authState this render holds is from before the attempt, so it cannot tell.
+   */
+  const connectConfirmed = async (
+    onUri: (uri: string, session: NostrConnectSession) => void | Promise<void>,
+  ): Promise<boolean> => {
+    let approved: Promise<unknown> | null = null;
+    await connectViaNostrConnect(undefined, (uri, session) => {
+      approved = session.approved;
+      void onUri(uri, session);
+    });
+    if (!approved) return false;
+    return (approved as Promise<unknown>).then(() => true, () => false);
+  };
+
   const handleNip07 = async () => {
     setLocalError(null);
     await connectNip07();
@@ -317,8 +353,13 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   //    - 401                     → session expired mid-flight → show manual paste.
   //    - error                   → surface error message.
   const handleLoginWithCloistr = async () => {
-    retryRef.current = () => void handleLoginWithCloistr();
-    setLocalError(null);
+    const attempt = ++attemptRef.current;
+    retryRef.current = () => handleLoginWithCloistr();
+    await loginWithCloistrAttempt(attempt);
+  };
+
+  const loginWithCloistrAttempt = async (attempt: number) => {
+    if (live(attempt)) setLocalError(null);
     setNostrConnectUri(null);
     setCopied(false);
 
@@ -364,19 +405,19 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     if (!sessionKeyId) {
       // No active session — show the existing manual URI-paste flow unchanged
       setPendingIsManual(true);
-      await connectViaNostrConnect(undefined, (uri, session) => {
+      const ok = await connectConfirmed((uri, session) => {
         nostrConnectSessionRef.current = session;
         setNostrConnectUri(uri);
         setScreen('pending');
       });
-      if (!authState.error) onClose();
+      if (ok && live(attempt)) onClose();
       return;
     }
 
     // 2. Active session found — generate URI and attempt session connect
     setPendingIsManual(false);
     const capturedKeyId = sessionKeyId;
-    await connectViaNostrConnect(undefined, async (uri, session) => {
+    const ok = await connectConfirmed(async (uri, session) => {
       nostrConnectSessionRef.current = session;
       setNostrConnectUri(uri);
       setScreen('pending');
@@ -389,12 +430,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         }));
         if (sessionRes.status === 401) {
           // Session expired between the probe and now — show manual paste
-          setPendingIsManual(true);
+          if (live(attempt)) setPendingIsManual(true);
           return;
         }
         if (!sessionRes.ok) {
           const b = await sessionRes.json().catch(() => ({}));
-          setLocalError((b as { error?: string }).error ?? 'Session connect failed');
+          if (live(attempt)) setLocalError((b as { error?: string }).error ?? 'Session connect failed');
           return;
         }
         const body = (await sessionRes.json()) as {
@@ -411,13 +452,13 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           setScreen('consent');
         } else if (body.success) {
           // SSO win — signed in silently
-          onClose();
+          if (live(attempt)) onClose();
         }
       } catch {
-        setLocalError('Network error during session connect');
+        if (live(attempt)) setLocalError('Network error during session connect');
       }
     });
-    if (!authState.error) onClose();
+    if (ok && live(attempt)) onClose();
   };
 
   // Passkey (WebAuthn) discoverable login. Authenticates the account, which
@@ -698,7 +739,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   const handleLogin = async (e?: React.FormEvent, creds?: { username: string; password: string }) => {
     e?.preventDefault();
     const c = creds ?? { username: lf.username, password: lf.password };
-    retryRef.current = () => void handleLogin(undefined, c);
+    const attempt = ++attemptRef.current;
+    retryRef.current = () => handleLogin(undefined, c);
     setLocalError(null);
     setLfBusy(true);
     try {
@@ -762,7 +804,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       const keyId = (primaryKey as { id: string }).id;
 
       setPendingIsManual(false);
-      await connectViaNostrConnect(undefined, async (uri, session) => {
+      const ok = await connectConfirmed(async (uri, session) => {
         nostrConnectSessionRef.current = session;
         setNostrConnectUri(uri);
         setScreen('pending');
@@ -775,14 +817,15 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           }));
           if (!approveRes.ok) {
             const b = await approveRes.json().catch(() => ({}));
-            setLocalError((b as { error?: string }).error ?? 'Approval failed');
+            if (live(attempt)) setLocalError((b as { error?: string }).error ?? 'Approval failed');
           }
         } catch {
-          setLocalError('Network error during approval');
+          if (live(attempt)) setLocalError('Network error during approval');
         }
       });
 
-      if (!authState.error) {
+      if (!live(attempt)) return;
+      if (ok) {
         if (grant) {
           setGrantNote(grant);
           setScreen('granted');
@@ -791,7 +834,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         }
       }
     } catch (err) {
-      setLocalError((err as Error).message);
+      if (live(attempt)) setLocalError((err as Error).message);
     } finally {
       setLfBusy(false);
     }
@@ -872,9 +915,10 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       setSuStatus('Connecting your new identity…');
       // The account exists now: trying again means signing in with it.
       const created = { username: su.username, password: su.password };
-      retryRef.current = () => void handleLogin(undefined, created);
+      retryRef.current = () => handleLogin(undefined, created);
+      const attempt = ++attemptRef.current;
       setPendingIsManual(false);
-      await connectViaNostrConnect(undefined, async (uri, session) => {
+      const ok = await connectConfirmed(async (uri, session) => {
         nostrConnectSessionRef.current = session;
         setNostrConnectUri(uri);
         setScreen('pending');
@@ -887,14 +931,14 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           }));
           if (!approveRes.ok) {
             const b = await approveRes.json().catch(() => ({}));
-            setLocalError((b as { error?: string }).error ?? 'Approval failed');
+            if (live(attempt)) setLocalError((b as { error?: string }).error ?? 'Approval failed');
           }
         } catch {
-          setLocalError('Network error during approval');
+          if (live(attempt)) setLocalError('Network error during approval');
         }
       });
 
-      if (!authState.error) onClose();
+      if (ok && live(attempt)) onClose();
     } catch (err) {
       setLocalError((err as Error).message);
     } finally {
@@ -903,10 +947,17 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     }
   };
 
-  const copyUri = () => {
-    if (nostrConnectUri && typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(nostrConnectUri);
+  const copyUri = async () => {
+    if (!nostrConnectUri) return;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(nostrConnectUri);
       setCopied(true);
+      setCopyFailed(false);
+    } catch {
+      setCopied(false);
+      setCopyFailed(true);
+      setAdvancedOpen(true);
     }
   };
 
@@ -1056,7 +1107,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
               <label htmlFor="bunker-url">Bunker URL</label>
               <input
                 id="bunker-url"
-                type="text"
+                // A bunker:// link carries its secret: keep it off the screen.
+                type="password"
                 value={bunkerUrl}
                 onChange={(e) => setBunkerUrl(e.target.value)}
                 placeholder="bunker://..."
@@ -1265,13 +1317,25 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                       <button
                         type="button"
                         className="cloistr-btn cloistr-btn-primary"
-                        onClick={() => {
+                        disabled={retrying}
+                        onClick={async () => {
+                          if (retryingRef.current || !retryRef.current) return;
+                          retryingRef.current = true;
+                          setRetrying(true);
                           nostrConnectSessionRef.current?.cancel();
                           nostrConnectSessionRef.current = null;
                           setNostrConnectUri(null);
                           setCopied(false);
+                          setCopyFailed(false);
+                          setShowFullLink(false);
+                          setAdvancedOpen(false);
                           setLocalError(null);
-                          retryRef.current?.();
+                          try {
+                            await retryRef.current();
+                          } finally {
+                            retryingRef.current = false;
+                            setRetrying(false);
+                          }
                         }}
                       >
                         Try again
@@ -1307,13 +1371,31 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                   see it to sign in, so it is tucked away, and masked even here;
                   Copy still hands over the real link for another signer app. */}
               {!displayError && nostrConnectUri && (
-                <details className="cloistr-connect-advanced">
+                <details
+                  className="cloistr-connect-advanced"
+                  open={advancedOpen}
+                  onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
+                >
                   <summary>Advanced: use another signer app</summary>
                   <p className="cloistr-login-help">
                     Paste this link into a Nostr signer app to approve this sign-in there. It holds a
                     one-time secret, so only paste it into your own signer.
                   </p>
-                  <code className="cloistr-nostrconnect-uri">{maskConnectSecret(nostrConnectUri)}</code>
+                  {copyFailed && (
+                    <p className="cloistr-error cloistr-copy-failed" role="alert">
+                      Couldn&apos;t copy the link. Show it below and copy it yourself.
+                    </p>
+                  )}
+                  <code className="cloistr-nostrconnect-uri">
+                    {showFullLink ? nostrConnectUri : maskConnectSecret(nostrConnectUri)}
+                  </code>
+                  {copyFailed && !showFullLink && (
+                    <div className="cloistr-form-actions" style={{ marginTop: '8px' }}>
+                      <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={() => setShowFullLink(true)}>
+                        Show the full link
+                      </button>
+                    </div>
+                  )}
                   {!pendingIsManual && (
                     <div className="cloistr-form-actions" style={{ marginTop: '8px' }}>
                       <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={copyUri}>
