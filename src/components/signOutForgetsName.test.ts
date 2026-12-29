@@ -5,19 +5,17 @@
  * key that ever signed in: a list of who used it. Found in cloistr-pr's review.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createElement, useEffect, useRef } from 'react';
+import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 // Suppress "not configured to support act" warnings in jsdom.
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { SIGNER_URL, PER_SESSION, ACCOUNT_WIDE, TEST_PUBKEY } = vi.hoisted(() => {
+const { SIGNER_URL, TEST_PUBKEY } = vi.hoisted(() => {
   const SIGNER_URL = 'https://signer.test';
   return {
     SIGNER_URL,
-    PER_SESSION: `${SIGNER_URL}/api/v1/users/session/logout`,
-    ACCOUNT_WIDE: `${SIGNER_URL}/api/v1/users/logout`,
     TEST_PUBKEY:
       'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
   };
