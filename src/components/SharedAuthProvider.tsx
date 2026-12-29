@@ -427,21 +427,43 @@ function SessionSyncInner({
   connectedRef.current = authState.isConnected;
 
   const [retrying, setRetrying] = useState(false);
+  const retryRun = useRef(0);
+  const reauthOpenRef = useRef(false);
+  reauthOpenRef.current = reauthOpen;
   const retrySignerConnect = useCallback(async (): Promise<boolean> => {
+    const run = ++retryRun.current;
+    const current = () => run === retryRun.current;
     setSignerUnreachable(false);
     // The restore does not raise authState.isConnecting (it connects the page
     // only once it has been checked), and "Try again" must show it is working.
     setRetrying(true);
-    try {
-      const ok = await connectWithRecovery();
-      if (!ok && !connectedRef.current) setSignerUnreachable(true);
-      return ok;
-    } catch (error) {
-      if (!(error instanceof SignedOutError) && !connectedRef.current) setSignerUnreachable(true);
-      return false;
-    } finally {
+
+    // Capped as the page-load restore is: a signer can accept the connection
+    // and never answer. Not while the person is being asked to sign in again.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const capped = new Promise<'capped'>((resolve) => {
+      const arm = () => {
+        timer = setTimeout(() => (reauthOpenRef.current ? arm() : resolve('capped')), SSO_SAFETY_CAP_MS);
+      };
+      arm();
+    });
+    const attempt = connectWithRecovery().then(
+      (ok) => {
+        // Also when it answers after the cap: it is reachable after all.
+        if (ok) setSignerUnreachable(false);
+        return { ok, unreachable: !ok };
+      },
+      (error: unknown) => ({ ok: false, unreachable: !(error instanceof SignedOutError) }),
+    );
+    const result = await Promise.race([attempt, capped]);
+    clearTimeout(timer);
+    const { ok, unreachable } = result === 'capped' ? { ok: false, unreachable: true } : result;
+    // A newer retry has taken over: its outcome counts, not this one's.
+    if (current()) {
+      if (unreachable && !connectedRef.current) setSignerUnreachable(true);
       setRetrying(false);
     }
+    return ok;
   }, [connectWithRecovery]);
 
   // restoreSettled: true once the signer is connected or the restore

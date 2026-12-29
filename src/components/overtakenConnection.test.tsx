@@ -252,6 +252,30 @@ describe('SharedAuthProvider', () => {
     await soon(() => expect(resolving).toBe(false));
   });
 
+  it('"Try again" gives up after 30 s when the signer accepts and never answers; a late answer still connects', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      relay.holdAnswers = true;
+      let done: boolean | undefined;
+      const retry = restore().then((ok) => (done = ok));
+      await soon(() => expect(links).toHaveLength(1));
+      links[0].approve(X);
+      await soon(() => expect(resolving).toBe(true));
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect([resolving, unreachable, done]).toEqual([true, false, undefined]);
+      await vi.advanceTimersByTimeAsync(6_000);
+      await retry;
+      await soon(() => expect([resolving, unreachable, done]).toEqual([false, true, false]));
+      expect(signedInAs()).toBeNull();
+
+      links[0].answer();
+      await soon(() => expect(signedInAs()).toBe(X));
+      await soon(() => expect(unreachable).toBe(false));
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15000);
+
   it('signed out in another tab while the restore ran: signed in nowhere', async () => {
     const link = await startRestore();
     signOutInAnotherTab();
