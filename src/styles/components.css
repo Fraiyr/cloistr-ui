@@ -35,6 +35,23 @@
   color: var(--cloistr-primary-fg);
 }
 
+/* Keyboard focus ring. Without it the browser drew its default, which is white
+   and could not be seen on the light theme. It sits 2px off the button, on the
+   page background, so it uses --cloistr-primary-text: AA on that background
+   in both themes (#7c3aed on white, #966bf5 on #0f0f0f). */
+.cloistr-btn:focus-visible {
+  outline: 2px solid var(--cloistr-primary-text);
+  outline-offset: 2px;
+}
+
+/* 44px tap targets for the buttons in the shared header and Sign In dialog
+   (Sign In was 39px). Buttons elsewhere keep their size. */
+.cloistr-header .cloistr-btn,
+.cloistr-modal .cloistr-btn {
+  box-sizing: border-box;
+  min-height: 44px;
+}
+
 .cloistr-btn-primary:hover:not(:disabled) {
   background: var(--cloistr-primary-hover);
 }
@@ -229,7 +246,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--cloistr-space-md) var(--cloistr-space-lg);
+  /* 13.5px, not 16px: the controls grew to 44px tap targets (from 39px),
+     so the header keeps its 72px height. */
+  padding: calc(var(--cloistr-space-md) - 2.5px) var(--cloistr-space-lg);
   background: var(--cloistr-bg-elevated);
   border-bottom: 1px solid var(--cloistr-border);
 }
@@ -244,6 +263,11 @@
 .cloistr-header-logo {
   display: flex;
   align-items: center;
+  /* 44px tap target around the 26px wordmark. */
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--cloistr-radius-md);
   gap: var(--cloistr-space-sm);
   color: var(--cloistr-text);
   text-decoration: none;
@@ -256,7 +280,9 @@
 
 /* Footer */
 .cloistr-footer {
-  padding: var(--cloistr-space-lg);
+  /* 10px, not 24px, top and bottom: the links grew to 44px tap targets (from
+     16px), so the footer keeps its 65px height. */
+  padding: calc(var(--cloistr-space-lg) - 14px) var(--cloistr-space-lg);
   background: var(--cloistr-bg-elevated);
   border-top: 1px solid var(--cloistr-border);
 }
@@ -276,10 +302,20 @@
 
 .cloistr-footer-links {
   display: flex;
-  gap: var(--cloistr-space-md);
+  /* The links' own 44px boxes carry the spacing now. */
+  gap: var(--cloistr-space-xs);
 }
 
 .cloistr-footer-link {
+  /* 44px tap target around 14px text. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--cloistr-space-xs);
+  border-radius: var(--cloistr-radius-md);
   color: var(--cloistr-text-muted);
   text-decoration: none;
   font-size: 0.875rem;
@@ -288,6 +324,20 @@
 
 .cloistr-footer-link:hover {
   color: var(--cloistr-text);
+}
+
+/* The same keyboard focus ring as .cloistr-btn, for the shared header,
+   footer and Sign In dialog's links and icon buttons. */
+.cloistr-header-logo:focus-visible,
+.cloistr-apps-trigger:focus-visible,
+.cloistr-user-menu-trigger:focus-visible,
+.cloistr-footer-link:focus-visible,
+.cloistr-modal-close:focus-visible,
+.cloistr-login-help a:focus-visible,
+.cloistr-login-more-toggle:focus-visible,
+.cloistr-apps-theme-btn:focus-visible {
+  outline: 2px solid var(--cloistr-primary-text);
+  outline-offset: 2px;
 }
 
 /* Modal */
@@ -326,6 +376,15 @@
 }
 
 .cloistr-modal-close {
+  /* 44px tap target; the negative margin keeps the dialog header's height. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -10px -12px -10px 0;
+  border-radius: var(--cloistr-radius-md);
   background: none;
   border: none;
   color: var(--cloistr-text-muted);
@@ -354,6 +413,8 @@
 .cloistr-login-more-toggle {
   display: block;
   width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
   margin-top: var(--cloistr-space-md);
   padding: var(--cloistr-space-xs) 0;
   background: none;
@@ -428,6 +489,9 @@
 .cloistr-user-menu-trigger {
   display: flex;
   align-items: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
   gap: var(--cloistr-space-sm);
   padding: var(--cloistr-space-xs) var(--cloistr-space-sm);
   background: var(--cloistr-bg);
@@ -678,8 +742,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  /* 44px tap target; the grid icon inside is unchanged. */
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
   padding: 0;
   background: transparent;
   border: 1px solid transparent;
@@ -798,6 +864,9 @@
   display: inline-flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
   gap: 0.25rem;
   padding: var(--cloistr-space-xs) var(--cloistr-space-xs);
   background: var(--cloistr-bg);

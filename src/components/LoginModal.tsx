@@ -8,7 +8,7 @@ import {
 import { useNostrAuth, useAuthHelpers, isValidBunkerUrl } from '../auth/index.js';
 import { isValidHumanName } from '../lib/username.js';
 import { approveAfterListening } from '../lib/approveAfterListening.js';
-import { getSignerUrl, getSignerHostname } from '../lib/runtimeConfig.js';
+import { getSignerUrl } from '../lib/runtimeConfig.js';
 import { fetchStaySignedInOptions, stayFieldsForLogin, describeGrant, STAY_LABELS } from '../lib/staySignedIn.js';
 import type { StayChoice, StayGrant, StaySignedInOptions } from '../lib/staySignedIn.js';
 
@@ -942,12 +942,10 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
                 </div>
               )}
 
-              <p className="cloistr-login-help">
-                Don&apos;t have a Nostr identity?{' '}
-                <a href={signerUrl} target="_blank" rel="noopener noreferrer">
-                  Get started at {getSignerHostname(signerUrl)}
-                </a>
-              </p>
+              {/* No "Get started at <signer>" link: it led to the same form as
+                  "New here? Create an account" on another site (and, on the
+                  signer itself, to the page you were on). That button is the
+                  one sign-up path. */}
             </>
           )}
 
