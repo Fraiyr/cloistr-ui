@@ -426,9 +426,11 @@ export function noteSignOut(): void {
  * sign-in UI must too.
  */
 export function noteSignIn(): void {
+  // Inside an attempt the person started (beginSignIn), that attempt's own
+  // record stands and its outcome decides: a password accepted before the
+  // connect is approved is not yet a sign-in, and Cancel must still undo it.
+  if (openAttempts.size > 0) return;
   signedInAt = tick();
-  // A sign-in that finished: the attempts under way are no longer in doubt.
-  openAttempts.clear();
 }
 
 /** A point in time to pass to signedOutSince later. */

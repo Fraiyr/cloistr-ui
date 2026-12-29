@@ -226,13 +226,18 @@ describe('a sign-in that is started and then abandoned', () => {
     expect(session.saveSharedSession(saved()), 'a later renewal').toBe(true);
   });
 
-  it('a finished sign-in (noteSignIn) is not undone by abandoning an older attempt', async () => {
+  it('a password accepted inside an attempt does not make it final: Cancel still withdraws it', async () => {
     await signedOutWithOldRestoreRunning();
-    const older = session.beginSignIn();
-    signOut.signerSessionReplaced(); // a password sign-in completed
+    const attempt = session.beginSignIn();
+    signOut.signerSessionReplaced(); // the password was accepted, the connect is still pending
+    attempt.abandon(); // Cancel
+    expect(session.saveSharedSession(saved())).toBe(false);
+  });
+
+  it('outside any attempt, noteSignIn still records a sign-in (apps with their own sign-in)', async () => {
+    await signedOutWithOldRestoreRunning();
+    signOut.signerSessionReplaced();
     expect(session.saveSharedSession(saved())).toBe(true);
-    older.abandon();
-    expect(session.getSharedSession()?.pubkey).toBe(PUBKEY);
   });
 
   it('abandoning an older attempt leaves a newer one standing', async () => {

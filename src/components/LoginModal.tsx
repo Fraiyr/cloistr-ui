@@ -259,9 +259,11 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // Local error (form-level; distinct from authState.error which is auth-layer)
   const [localError, setLocalError] = useState<string | null>(null);
-  // A sign-in that fails (an error is shown) withdraws its record.
+  // A sign-in that fails (an error is shown) withdraws its record, unless its
+  // connect link is still open: another signer app can still approve it, and
+  // that sign-in must count. Cancel, closing or a new attempt end it then.
   useEffect(() => {
-    if ((localError || authState.error) && signInRef.current) {
+    if ((localError || authState.error) && signInRef.current && !nostrConnectSessionRef.current) {
       signInRef.current.abandon();
       signInRef.current = null;
     }
@@ -292,6 +294,9 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   const startSignIn = () => {
+    // A new attempt replaces the last one, and its connect link.
+    nostrConnectSessionRef.current?.cancel();
+    nostrConnectSessionRef.current = null;
     signInRef.current?.abandon();
     signInRef.current = beginSignIn();
   };
