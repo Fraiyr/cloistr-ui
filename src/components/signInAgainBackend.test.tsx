@@ -106,7 +106,7 @@ beforeEach(async () => {
   expect(session.getSharedSession()).toBeNull();
 
   root = createRoot(document.body.appendChild(document.createElement('div')));
-  await act(async () => root.render(h(BackendAuthProvider, { config: { signerUrl: SIGNER } }, h(Grab))));
+  await act(async () => root.render(h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Grab) })));
 });
 
 afterEach(() => {

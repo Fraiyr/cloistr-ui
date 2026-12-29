@@ -158,7 +158,11 @@ beforeEach(async () => {
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () =>
     root.render(
-      h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER }, h(LoginModal, { isOpen: true, onClose, signerUrl: SIGNER })),
+      h(SharedAuthProvider, {
+        autoConnect: false,
+        signerUrl: SIGNER,
+        children: h(LoginModal, { isOpen: true, onClose, signerUrl: SIGNER }),
+      }),
     ),
   );
 });

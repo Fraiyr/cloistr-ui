@@ -7,6 +7,8 @@
   - `withSignerRetry()` rejects with the new `SignedOutError` (code `SIGNED_OUT`, terminal) when a sign-out happens while it runs, and makes no further attempt.
   - New `watchForSignOut()`: call it as a restore begins; the returned check is false once someone has signed out since. For an app's own state (its saved login, its signer).
   - Unchanged: `getSharedSession()` still returns a session while a sign-out is unconfirmed, so a bunker or extension sign-in made after it survives a reload.
+  - A sign-in is recorded when the person starts it, tied to that attempt (new `beginSignIn()`, returning `done`/`abandon`; `noteSignIn()` for apps with their own sign-in UI). Every Sign In dialog route and `BackendAuthProvider.loginWithExtension`/`loginWithBunker` do this. Cancel, closing the dialog, a wrong password or a failed backend sign-in withdraw the record, and if an old restore saved the session only because of it, that session is cleared again. An error while the connect link is still open does not withdraw it (another signer app can still approve the link).
+- Fix: `BackendAuthProvider.loginWithBunker` saves the signer's own key. It saved the user from an older render, empty on a first sign-in, so no shared session was written and other apps were not signed in.
 
 ## 0.58.0
 
