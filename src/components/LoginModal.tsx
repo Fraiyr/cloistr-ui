@@ -140,7 +140,20 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       signInRef.current = null;
     }
   }, [isOpen]);
-  useEffect(() => () => signInRef.current?.done(), []);
+  // Unmounted mid-attempt (navigated away, the app removed the dialog): given up.
+  useEffect(() => () => signInRef.current?.abandon(), []);
+  // The real outcome of the auth layer's next connect. Its connectNip07 and
+  // connectNip46 report a failure (a refused extension prompt) only through
+  // authState, and the copy this render holds is from before the call.
+  const outcomeWaiters = useRef<Array<(ok: boolean) => void>>([]);
+  useEffect(() => {
+    if (authState.isConnecting) return;
+    if (!authState.isConnected && !authState.error) return;
+    const ok = authState.isConnected && !authState.error;
+    const waiting = outcomeWaiters.current;
+    outcomeWaiters.current = [];
+    waiting.forEach((resolve) => resolve(ok));
+  }, [authState.isConnecting, authState.isConnected, authState.error]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -393,24 +406,44 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     return true;
   };
 
+  /** Resolves with whether the connect about to start worked (see outcomeWaiters). */
+  const nextAuthOutcome = () =>
+    new Promise<boolean>((resolve) => {
+      outcomeWaiters.current.push(resolve);
+    });
+
   const handleNip07 = async () => {
-    startSignIn();
     setLocalError(null);
+    startSignIn();
+    const outcome = nextAuthOutcome();
     await connectNip07();
+    if (!(await outcome)) {
+      abandonSignIn(); // refused or failed: the error is on screen
+      return;
+    }
     signedInWithoutSignerSession(signerUrl);
-    if (!authState.error) onClose();
+    signInRef.current?.done();
+    signInRef.current = null;
+    onClose();
   };
 
   const handleBunkerSubmit = async (e: React.FormEvent) => {
-    startSignIn();
     e.preventDefault();
     setLocalError(null);
-    if (isValidBunkerUrl(bunkerUrl)) {
-      await connectNip46({ bunkerUrl });
-      signedInWithoutSignerSession(signerUrl);
-      if (!authState.error) onClose();
+    if (!isValidBunkerUrl(bunkerUrl)) return;
+    startSignIn();
+    const outcome = nextAuthOutcome();
+    await connectNip46({ bunkerUrl });
+    if (!(await outcome)) {
+      abandonSignIn();
+      return;
     }
+    signedInWithoutSignerSession(signerUrl);
+    signInRef.current?.done();
+    signInRef.current = null;
+    onClose();
   };
+
 
   // "Login With Cloistr": SSO-aware nostrconnect flow.
   //

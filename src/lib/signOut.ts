@@ -11,7 +11,7 @@
  * sign-in has replaced that session (password, passkey, Lightning). Signing in
  * with an extension or a bunker does neither.
  */
-import { clearSharedSession, clearSignedOut, isSignedOut, markSignedOut, noteSignIn, noteSignOut } from './session.js';
+import { clearSharedSession, clearSignedOut, isSignedOut, markSignedOut, noteSignOut } from './session.js';
 
 /** How long a sign-out waits for the signer. The request itself carries on. */
 export const SIGN_OUT_LIMIT_MS = 5_000;
@@ -184,7 +184,6 @@ export function dropPendingSignOuts(): void {
 /** The signer accepted credentials: its old session in this browser is replaced. */
 export function signerSessionReplaced(): void {
   signIns += 1;
-  quietly(noteSignIn);
   dropPendingSignOuts();
   quietly(clearSignedOut);
   hideNotice();
@@ -196,7 +195,6 @@ export function signerSessionReplaced(): void {
  */
 export function signedInWithoutSignerSession(signerUrl: string): void {
   signIns += 1;
-  quietly(noteSignIn);
   hideNotice();
   void retrySignOut(signerUrl);
 }

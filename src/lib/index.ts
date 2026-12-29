@@ -27,10 +27,11 @@ export {
   setActivePubkeyCookie,
   isSignedOut,
   watchForSignOut,
-  noteSignIn,
   beginSignIn,
+  beginRestore,
+  currentSignIn,
 } from './session.js';
-export type { SharedSession, SessionTTL, SignInAttempt } from './session.js';
+export type { SharedSession, SessionTTL, SignInAttempt, RestoreToken, SaveOrigin, SessionSnapshot } from './session.js';
 export { endSignerSession, signerSessionReplaced } from './signOut.js';
 // Note: AuthMethod type is exported from './auth' (via collab-common)
 

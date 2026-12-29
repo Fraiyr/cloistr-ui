@@ -180,18 +180,20 @@ function deleteCookie(name: string): void {
 /**
  * Save session to cross-domain cookies
  */
-export function saveSharedSession(session: SharedSession): boolean {
-  // A restore or reconnect that began before a sign-out must not write the
-  // session back: every app would then sign the person straight back in.
-  if (sessionSeen !== null && signOutSeenSince(sessionSeen)) {
-    console.warn('[@cloistr/ui] Not saving the shared session: signed out since this page restored it.');
-    return false;
-  }
-  // Allowed only because of a sign-in still under way? Then that attempt owns
-  // this save: if it is abandoned, the session goes with it.
-  if (sessionSeen !== null && openAttempts.size > 0) {
-    const before = Math.min(...[...openAttempts].map((a) => a.prev));
-    if (signOutSeenSince(sessionSeen, before)) for (const a of openAttempts) a.enabledSave = true;
+export function saveSharedSession(session: SharedSession, origin?: SaveOrigin): boolean {
+  // Where the save comes from decides whether a sign-out since then wins. See
+  // "No restore after a sign-out" below.
+  if (origin && 'signIn' in origin) {
+    if (!signInMayStillSave(origin.signIn)) {
+      console.warn('[@cloistr/ui] Not saving the shared session: that sign-in was given up, or signed out since it began.');
+      return false;
+    }
+  } else {
+    const since = origin?.restore.since ?? sessionSeen;
+    if (since !== null && signOutSeenSince(since)) {
+      console.warn('[@cloistr/ui] Not saving the shared session: signed out since this restore began.');
+      return false;
+    }
   }
   setCookie(getCookieKeys().METHOD, session.method);
   setCookie(getCookieKeys().PUBKEY, session.pubkey);
@@ -306,27 +308,35 @@ function signOutUnconfirmedHere(): boolean {
 
 // ── No restore after a sign-out ──────────────────────────────────────────────
 //
-// An app's own restore reads the shared session, connects the signer for some
-// seconds, then writes the session back. A sign-out in between (this tab or
-// another) must win. Every sign-out stamps a time in a cookie all apps see
-// (`signed_out_at`, never cleared: unlike `signed_out` it must outlive the
-// signer's confirmation). A write is refused when a sign-out was stamped after
-// this page last saw or wrote the session, unless a sign-in on this page came
-// after that sign-out.
+// Every save says where it comes from (saveSharedSession's `origin`):
+//
+// - A RESTORE (an app reading the shared session back, reconnecting, then
+//   writing it) is refused if anyone signed out since it began, in this tab or
+//   another, whether or not a sign-in is under way. Signs of a sign-out, as
+//   cloistr-space's own fix reads them: a sign-out stamped after the start (the
+//   `signed_out_at` cookie, written by every sign-out, never cleared); the
+//   unconfirmed-sign-out marker newly set; the shared session newly gone. The
+//   marker alone cannot say: it goes once the signer confirms, and stays after
+//   a later bunker or extension sign-in. A save that names no origin is a
+//   restore since this page last read or wrote the session.
+// - A SIGN-IN the person started (beginSignIn) saves with its own attempt, and
+//   is refused only if that attempt was given up or a sign-out was stamped
+//   after it began. No other attempt, and no restore, can use it.
+//
+// Nothing is ever undone: giving up an attempt only stops its own later saves.
 
 /** Last time used on this page; same-page events stay strictly ordered. */
 let lastTick = 0;
 const now = (): number => (lastTick = Math.max(Date.now(), lastTick));
 const tick = (): number => (lastTick = Math.max(Date.now(), lastTick + 1));
-let signedInAt = 0;
 
-/** How things stood at a point in time, to compare against later. */
-interface SessionSnapshot {
-  at: number;
+/** How things stood when a restore began, to compare against later. */
+export interface SessionSnapshot {
+  readonly at: number;
   /** The unconfirmed-sign-out marker was already set. */
-  marked: boolean;
+  readonly marked: boolean;
   /** A shared session was in the cookies. */
-  shared: boolean;
+  readonly shared: boolean;
 }
 
 /** When this page last read a session from, or wrote one to, the cookies. */
@@ -336,18 +346,8 @@ function snapshot(shared: boolean): SessionSnapshot {
   return { at: now(), marked: signOutUnconfirmedHere(), shared };
 }
 
-/**
- * Has anyone signed out since `since`, here or in another Cloistr app?
- * Compares what CHANGED, as cloistr-space does: the marker alone cannot say,
- * because it goes the moment the signer confirms (maybe before a slow
- * reconnect ends) and stays after a later bunker or extension sign-in. Signs:
- * a sign-out stamped after `since`; the marker newly set; the shared session
- * newly gone. A sign-in on this page after `since` owns the session, unless a
- * sign-out was stamped after it.
- */
-function signOutSeenSince(since: SessionSnapshot, signIn: number = signedInAt): boolean {
-  if (signedOutSince(since.at, signIn)) return true;
-  if (signIn > since.at) return false;
+function signOutSeenSince(since: SessionSnapshot): boolean {
+  if (signedOutAt() > since.at) return true;
   if (!since.marked && signOutUnconfirmedHere()) return true;
   if (since.shared && readSharedSessionQuietly() === null) return true;
   return false;
@@ -361,13 +361,14 @@ function readSharedSessionQuietly(): SharedSession | null {
   }
 }
 
-/** Test seam: forget what this page has seen, as a new page would. */
-export function __resetSignOutWatch(): void {
-  lastTick = 0;
-  signedInAt = 0;
-  signedOutHereAt = 0;
-  sessionSeen = null;
-  openAttempts.clear();
+/** A restore under way: pass it to saveSharedSession as `{ restore: token }`. */
+export interface RestoreToken {
+  readonly since: SessionSnapshot;
+}
+
+/** Call as a restore or reconnect begins. */
+export function beginRestore(): RestoreToken {
+  return { since: snapshot(readSharedSessionQuietly() !== null) };
 }
 
 /**
@@ -376,9 +377,69 @@ export function __resetSignOutWatch(): void {
  * another Cloistr app; then let go of whatever the reconnect produced.
  */
 export function watchForSignOut(): () => boolean {
-  const since = snapshot(readSharedSessionQuietly() !== null);
+  const { since } = beginRestore();
   return () => !signOutSeenSince(since);
 }
+
+/** A sign-in the person started. Pass it to saveSharedSession as `{ signIn: attempt }`. */
+export interface SignInAttempt {
+  /** It worked. Its saves stay allowed. */
+  done(): void;
+  /** Cancelled or failed: its saves from now on are refused. Nothing is undone. */
+  abandon(): void;
+}
+
+export type SaveOrigin = { restore: RestoreToken } | { signIn: SignInAttempt };
+
+const attempts = new WeakMap<SignInAttempt, { at: number; abandoned: boolean }>();
+/** The sign-in the person has open on this page (the Sign In dialog's), if any. */
+let openSignIn: SignInAttempt | null = null;
+
+/**
+ * Begin a sign-in the person started (a button, a form). Its own saves are
+ * allowed unless it is abandoned or a sign-out is stamped after this moment.
+ * An app with its own sign-in screen:
+ *
+ *     const attempt = beginSignIn();
+ *     try { ...; saveSharedSession(session, { signIn: attempt }); attempt.done(); }
+ *     catch (e) { attempt.abandon(); throw e; }
+ *
+ * A save that passes no attempt is treated as a restore.
+ */
+export function beginSignIn(): SignInAttempt {
+  const state = { at: tick(), abandoned: false };
+  const attempt: SignInAttempt = {
+    done() {
+      if (openSignIn === attempt) openSignIn = null;
+    },
+    abandon() {
+      state.abandoned = true;
+      if (openSignIn === attempt) openSignIn = null;
+    },
+  };
+  attempts.set(attempt, state);
+  openSignIn = attempt;
+  return attempt;
+}
+
+/** The sign-in open on this page, for a provider whose connect effect saves it. */
+export function currentSignIn(): SignInAttempt | null {
+  return openSignIn;
+}
+
+function signInMayStillSave(attempt: SignInAttempt): boolean {
+  const state = attempts.get(attempt);
+  return !!state && !state.abandoned && signedOutAt() <= state.at;
+}
+
+/** Test seam: forget what this page has seen, as a new page would. */
+export function __resetSignOutWatch(): void {
+  lastTick = 0;
+  signedOutHereAt = 0;
+  sessionSeen = null;
+  openSignIn = null;
+}
+
 let signedOutHereAt = 0;
 
 /**
@@ -414,85 +475,6 @@ export function noteSignOut(): void {
   } catch {
     // Unconfigured: the page-local record above still applies.
   }
-}
-
-/**
- * Record that the person STARTED a sign-in on this page: a later save is a new
- * session, not a restore. Call it when the sign-in starts, not when it ends:
- * the shared session can be saved (SharedAuthProvider's connect effect, a
- * backend exchange) before the code after the sign-in's await runs. A
- * sign-out during the sign-in still wins, its stamp being later. Every
- * sign-in in LoginModal and BackendAuthProvider calls it; an app with its own
- * sign-in UI must too.
- */
-export function noteSignIn(): void {
-  // Inside an attempt the person started (beginSignIn), that attempt's own
-  // record stands and its outcome decides: a password accepted before the
-  // connect is approved is not yet a sign-in, and Cancel must still undo it.
-  if (openAttempts.size > 0) return;
-  signedInAt = tick();
-}
-
-/** A point in time to pass to signedOutSince later. */
-export function sessionMark(): number {
-  return now();
-}
-
-/** True if a sign-out happened after `mark` and no sign-in on this page followed it. */
-export function signedOutSince(mark: number, signIn: number = signedInAt): boolean {
-  const out = signedOutAt();
-  return out > mark && signIn < out;
-}
-
-/** A sign-in the person started and that has not finished yet. */
-export interface SignInAttempt {
-  /** It worked: its record stays. */
-  done(): void;
-  /**
-   * Cancelled or failed: its record goes, and if a save went through only
-   * because of it (an old restore finishing meanwhile), that session goes too.
-   */
-  abandon(): void;
-}
-
-interface OpenAttempt {
-  at: number;
-  /** signedInAt before this attempt. */
-  prev: number;
-  /** A save went through that this attempt's record alone allowed. */
-  enabledSave: boolean;
-}
-const openAttempts = new Set<OpenAttempt>();
-
-/**
- * Record a sign-in the person has just STARTED (see noteSignIn for why the
- * start). Tied to the attempt: abandon() withdraws it, so a cancelled sign-in
- * or a wrong password does not let an old restore write the session back.
- */
-export function beginSignIn(): SignInAttempt {
-  const me: OpenAttempt = { at: 0, prev: signedInAt, enabledSave: false };
-  signedInAt = me.at = tick();
-  openAttempts.add(me);
-  return {
-    done() {
-      openAttempts.delete(me);
-    },
-    abandon() {
-      if (!openAttempts.delete(me)) return;
-      if (signedInAt === me.at) {
-        // Back to the newest record that still stands.
-        signedInAt = Math.max(me.prev, ...[...openAttempts].map((a) => a.at));
-      }
-      if (me.enabledSave) {
-        try {
-          clearSharedSession();
-        } catch {
-          // Unconfigured: nothing was written either.
-        }
-        sessionSeen = null;
-      }
-    },
-  };
 }
 
 /**

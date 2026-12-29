@@ -56,8 +56,9 @@ import {
   hasSharedSession,
   isSignedOut,
   beginSignIn,
+  beginRestore,
 } from '../lib/session.js';
-import type { SharedSession } from '../lib/session.js';
+import type { SharedSession, SaveOrigin } from '../lib/session.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
 import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked } from '../lib/signOut.js';
 import {
@@ -515,7 +516,8 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // ==========================================
 
   const performBackendAuth = useCallback(
-    async (signer: SignerInterface) => {
+    // `origin`: where the shared-session save comes from (lib/session.ts).
+    async (signer: SignerInterface, origin: SaveOrigin) => {
       const signOuts = signOutCountRef.current;
       const pubkey = await signer.getPublicKey();
 
@@ -574,10 +576,13 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       showSession(authResult.access_token, authResult.expires_at, authResult.user);
 
       // Save to shared session for SSO
-      saveSharedSession({
-        method: 'nip07',
-        pubkey: authResult.user.pubkey,
-      });
+      saveSharedSession(
+        {
+          method: 'nip07',
+          pubkey: authResult.user.pubkey,
+        },
+        origin,
+      );
     },
     [config.apiBase, config.challengeEndpoint, config.verifyEndpoint, showSession]
   );
@@ -595,7 +600,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       // Then perform the backend JWT exchange directly with a fresh extension signer.
       await connectNip07Ctx();
       const signer = await connectNip07();
-      await performBackendAuth(signer);
+      await performBackendAuth(signer, { signIn: attempt });
       signedInWithoutSignerSession(config.signerUrl);
       attempt.done();
     } catch (error) {
@@ -620,15 +625,18 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         // render that created it, null on a first sign-in, which saved an
         // empty pubkey and so no shared session at all.
         const pubkey = await signer.getPublicKey();
-        await performBackendAuth(signer);
+        await performBackendAuth(signer, { signIn: attempt });
         signedInWithoutSignerSession(config.signerUrl);
 
         // Save bunker URL to shared session
-        saveSharedSession({
-          method: 'nip46',
-          pubkey,
-          bunkerUrl,
-        });
+        saveSharedSession(
+          {
+            method: 'nip46',
+            pubkey,
+            bunkerUrl,
+          },
+          { signIn: attempt },
+        );
         attempt.done();
       } catch (error) {
         attempt.abandon();
@@ -880,7 +888,8 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     if (exchangeBusyRef.current === signOuts) return;
     exchangedSignerRef.current = ssoSigner;
     exchangeBusyRef.current = signOuts;
-    performBackendAuth(ssoSigner).catch(() => {
+    // A restore: refused if anyone signed out since it began.
+    performBackendAuth(ssoSigner, { restore: beginRestore() }).catch(() => {
       // Allow a retry on a later change (e.g. manual re-attempt), but not with
       // a signer the user has signed out of.
       if (signOutCountRef.current === signOuts) exchangedSignerRef.current = null;
