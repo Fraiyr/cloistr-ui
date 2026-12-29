@@ -25,15 +25,10 @@ import {
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
   getSharedSession,
-  saveSharedSession,
-  clearSharedSession,
   hasSharedSession,
   isSignedOut,
   isCloistrDomain,
-  beginRestore,
-  currentSignIn,
   type SharedSession,
-  type RestoreToken,
 } from '../lib/session.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
 import { planPageLoadRestore } from './authRestorePolicy.js';
@@ -45,6 +40,8 @@ import { SignerReauthPrompt } from './SignerReauthPrompt.js';
 import { activeBunkerUrl, connectWithLockedKeyRecovery, probeSignerApi, shouldAdoptForReauth } from '../lib/signerReauth.js';
 import { unsealSession } from '../lib/staySignedIn.js';
 import { useSessionKeepAlive } from '../lib/useSessionKeepAlive.js';
+import { useConnectionGuard } from '../lib/useConnectionGuard.js';
+import { bindConnection, originOfConnection } from '../lib/connectionOrigin.js';
 
 /**
  * Backstop for a genuinely hung SSO restore.
@@ -280,9 +277,6 @@ function SessionSyncInner({
   const { authState, signer, registerKey } = useNostrAuth();
   const { isAuthenticated } = useAuthHelpers();
   const autoConnectAttempted = useRef(false);
-  const prevConnectedRef = useRef(authState.isConnected);
-  // Set while this provider's own restore runs: its connects save as restores.
-  const restoreRef = useRef<RestoreToken | null>(null);
   const prevIsConnectingRef = useRef(authState.isConnecting);
 
   // Re-sign-in for a signer session that has really ended (see
@@ -370,55 +364,19 @@ function SessionSyncInner({
     let live = true;
     void adoptRef.current(signer!, pubkey).then((wrapped) => {
       // Only if the session is still the one we looked up.
-      if (live && wrapped) registerKeyRef.current({ pubkey, method: 'nip46' }, wrapped, { activate: true });
+      if (!live || !wrapped) return;
+      const origin = originOfConnection(signer);
+      if (origin) bindConnection(wrapped, origin, true);
+      registerKeyRef.current({ pubkey, method: 'nip46' }, wrapped, { activate: true });
     });
     return () => {
       live = false;
     };
   }, [signer, authState.isConnected, authState.method, authState.pubkey, authState.keys]);
 
-  /**
-   * Sync successful auth to shared session cookies on connect transition
-   */
-  useEffect(() => {
-    if (authState.isConnected && !prevConnectedRef.current && authState.pubkey && authState.method) {
-      let bunkerUrl: string | undefined;
-      if (authState.method === 'nip46') {
-        try {
-          bunkerUrl = localStorage.getItem('cloistr:auth:bunkerUrl') || undefined;
-        } catch {
-          // localStorage not available
-        }
-      }
-      // Where this connect came from: this provider's own restore, the sign-in
-      // the person has open (the Sign In dialog's), or else a restore.
-      const signIn = currentSignIn();
-      const origin = restoreRef.current
-        ? { restore: restoreRef.current }
-        : signIn
-          ? { signIn }
-          : undefined;
-      restoreRef.current = null;
-      saveSharedSession(
-        {
-          method: authState.method,
-          pubkey: authState.pubkey,
-          bunkerUrl,
-        },
-        origin,
-      );
-    }
-    prevConnectedRef.current = authState.isConnected;
-  }, [authState.isConnected, authState.pubkey, authState.method]);
-
-  /**
-   * Clear shared session on disconnect
-   */
-  useEffect(() => {
-    if (!authState.isConnected && prevConnectedRef.current) {
-      clearSharedSession();
-    }
-  }, [authState.isConnected]);
+  // Saves the shared session with each new connection, refuses one that a
+  // sign-out or Cancel has overtaken, and clears it on disconnect.
+  useConnectionGuard({ ownsSharedSession: true });
 
   /**
    * SSO bootstrap: resolve the shared `.cloistr.xyz` signer session on load.
@@ -444,25 +402,16 @@ function SessionSyncInner({
    * attemptSsoConnect, plus recovery when the key is locked (see
    * connectWithLockedKeyRecovery). Any other failure is rethrown unchanged.
    */
-  const connectWithRecovery = useCallback(async () => {
-    // This provider's own restore: the connect it makes saves as a restore,
-    // refused if anyone signs out before it lands (the connect effect takes
-    // and clears the token).
-    restoreRef.current = beginRestore();
-    try {
-      const ok = await connectWithLockedKeyRecovery({
+  const connectWithRecovery = useCallback(
+    () =>
+      connectWithLockedKeyRecovery({
         connect: attemptSsoConnect,
         probe: () => probeSignerApi(signerUrl),
         unseal: () => unsealSession(signerUrl),
         requestReauth,
-      });
-      if (!ok) restoreRef.current = null;
-      return ok;
-    } catch (error) {
-      restoreRef.current = null;
-      throw error;
-    }
-  }, [attemptSsoConnect, requestReauth, signerUrl]);
+      }),
+    [attemptSsoConnect, requestReauth, signerUrl],
+  );
 
   const [signerUnreachable, setSignerUnreachable] = useState(false);
   const [offerExtension, setOfferExtension] = useState(false);

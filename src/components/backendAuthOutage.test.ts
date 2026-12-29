@@ -47,7 +47,9 @@ vi.mock('../lib/useSignerSessionHint.js', () => ({ useSignerSessionHint: () => '
 vi.mock('../lib/keySwitcher.js', () => ({ useKeySwitcherBootstrap: () => m.keys }));
 vi.mock('../lib/session.js', () => ({
   beginSignIn: () => ({ done() {}, abandon() {} }),
-  noteSignIn: () => {},
+  beginRestore: () => ({ at: 0, marked: false, held: null }),
+  checkSharedSave: () => 'ok',
+  endsConnection: () => false,
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   saveSharedSession: m.saveShared,

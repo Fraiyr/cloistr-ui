@@ -1,0 +1,433 @@
+// @vitest-environment jsdom
+/**
+ * A connection that a sign-out, a newer sign-in or Cancel has overtaken: the
+ * shared session is not written, and the page does not stay signed in as that
+ * account either (cloistr-audit on !107).
+ *
+ * Real: @cloistr/auth's provider and state, SharedAuthProvider or
+ * BackendAuthProvider, the page-load restore (keySwitcher), LoginModal,
+ * lib/session, lib/signOut. No act(): React schedules as it does in a browser.
+ * Fake: fetch, window.nostr, and the relay handshake behind a connect link.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { createElement as h, useState, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+const X = 'cd'.repeat(32); // the account signed in before
+const Y = 'ab'.repeat(32); // the one signed in with now
+const SIGNER = 'https://signer.cloistr.xyz';
+
+interface Link {
+  approve(pubkey: string): void;
+  /** Lets getPublicKey answer; the app is connected only after that. */
+  answer(): void;
+  signer: { disconnect: ReturnType<typeof vi.fn> } | null;
+}
+const relay = vi.hoisted(() => ({ links: [] as unknown[], holdAnswers: false }));
+const links = relay.links as Link[];
+
+vi.mock('@cloistr/auth', async (orig) => {
+  const real = await orig<typeof import('@cloistr/auth')>();
+  const { Nip46Error } = real;
+  const startNostrConnect = () => {
+    let approve!: (s: unknown) => void;
+    let refuse!: (e: Error) => void;
+    const approved = new Promise<unknown>((res, rej) => ((approve = res), (refuse = rej)));
+    approved.catch(() => {});
+    let answer!: () => void;
+    const answered = new Promise<void>((r) => (answer = r));
+    if (!relay.holdAnswers) answer();
+    const link: Link = {
+      signer: null,
+      answer,
+      approve(pubkey) {
+        const signer = {
+          getPublicKey: () => answered.then(() => pubkey),
+          signEvent: async (e: object) => ({ ...e, id: 'id', sig: 'sig' }),
+          disconnect: vi.fn(async () => {}),
+        };
+        link.signer = signer;
+        approve(signer);
+      },
+    };
+    relay.links.push(link);
+    return {
+      uri: 'nostrconnect://' + 'ef'.repeat(32) + '?secret=s',
+      approved,
+      cancel: () => refuse(new Nip46Error('Cancelled', 'CANCELLED')),
+    };
+  };
+  return {
+    ...real,
+    startNostrConnect,
+    // The same steps as the real connectViaNostrConnect, on the fake link.
+    useNostrAuth: () => {
+      const ctx = real.useNostrAuth();
+      return {
+        ...ctx,
+        connectViaNostrConnect: async (_p: unknown, onUri: (u: string, s: unknown) => void) => {
+          const link = startNostrConnect();
+          onUri(link.uri, link);
+          try {
+            const signer = (await link.approved) as never;
+            const pubkey = await (signer as { getPublicKey(): Promise<string> }).getPublicKey();
+            ctx.registerKey({ pubkey, method: 'nip46' }, signer, { activate: true });
+          } catch {
+            void ctx.disconnect();
+          }
+        },
+      };
+    },
+  };
+});
+vi.mock('qrcode', () => ({ default: { toCanvas: () => Promise.resolve() }, toCanvas: () => Promise.resolve() }));
+vi.mock('nostr-tools/pure', async (orig) => ({ ...(await orig<object>()), verifyEvent: () => true }));
+
+import { useNostrAuth } from '../auth/index.js';
+import { SharedAuthProvider, useSharedSession } from './SharedAuthProvider.js';
+import { BackendAuthProvider } from './BackendAuthProvider.js';
+import { LoginModal } from './LoginModal.js';
+import * as session from '../lib/session.js';
+import { endSignerSession } from '../lib/signOut.js';
+
+declare const jsdom: { reconfigure(o: { url: string }): void };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const settle = () => sleep(60);
+
+let root: Root;
+let page: ReturnType<typeof useNostrAuth>;
+let restore: () => Promise<boolean>;
+let openDialog: () => void;
+let closed = 0;
+let extension: { ask: () => Promise<string> };
+let onVerify: () => void;
+
+function Page() {
+  page = useNostrAuth();
+  restore = useSharedSession().retrySignerConnect;
+  const [open, setOpen] = useState(false);
+  openDialog = () => setOpen(true);
+  return h(LoginModal, { isOpen: open, onClose: () => { closed++; setOpen(false); }, signerUrl: SIGNER });
+}
+
+const signedInAs = () => (page.authState.isConnected && page.signer ? page.authState.pubkey : null);
+const shared = () => session.getSharedSession()?.pubkey ?? null;
+const modal = () => document.querySelector('.cloistr-modal') as HTMLElement;
+const click = async (text: string) => {
+  const b = [...modal().querySelectorAll('button')].find((e) => e.textContent?.trim() === text);
+  expect(b, `button "${text}" in: ${modal().textContent}`).toBeTruthy();
+  b!.click();
+  await settle();
+};
+const escape = async () => {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
+};
+function type(id: string, v: string) {
+  const el = modal().querySelector<HTMLInputElement>(`#${id}`)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+/** The dialog, up to a connect link waiting for approval. */
+async function startPasswordSignIn() {
+  openDialog();
+  await settle();
+  await click('Sign in');
+  type('lf-username', 'yan');
+  type('lf-password', 'correct horse');
+  await settle();
+  modal().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+  return links[links.length - 1];
+}
+async function openExtension() {
+  openDialog();
+  await settle();
+  await click('Other ways to sign in');
+  await click('Browser extension');
+}
+/** X's restore, started and held at its connect link. */
+async function startRestore() {
+  void restore().catch(() => {});
+  await settle();
+  expect(links.length, 'the restore opened its link').toBeGreaterThan(0);
+  return links[links.length - 1];
+}
+const setCookie = (k: string, v: string) => {
+  document.cookie = `${k}=${v}; domain=.cloistr.xyz; path=/; secure`;
+};
+/** What another tab's sign-out leaves in the cookies, once the signer confirmed it. */
+function signOutInAnotherTab() {
+  session.clearSharedSession();
+  setCookie('cloistr_signed_out_at', String(Date.now()));
+}
+async function mount(node: ReactNode) {
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  root.render(node);
+  await sleep(200);
+}
+
+beforeAll(() => jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' }));
+
+beforeEach(async () => {
+  links.length = 0;
+  relay.holdAnswers = false;
+  closed = 0;
+  onVerify = () => {};
+  document.cookie.split(';').forEach((c) => {
+    const n = c.split('=')[0].trim();
+    if (n) document.cookie = `${n}=; domain=.cloistr.xyz; path=/; max-age=0`;
+  });
+  localStorage.clear();
+  sessionStorage.clear();
+  (window as unknown as { __CLOISTR_CONFIG__: object }).__CLOISTR_CONFIG__ = {
+    signerUrl: SIGNER,
+    baseDomain: 'cloistr.xyz',
+    environment: 'production',
+  };
+  extension = { ask: async () => Y };
+  (window as unknown as { nostr: object }).nostr = {
+    getPublicKey: () => extension.ask(),
+    signEvent: async (e: object) => ({ ...e, id: 'id', sig: 'sig' }),
+  };
+  session.__resetSignOutWatch();
+  const res = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith('/api/v1/session')) return res({ authenticated: true });
+      if (u.endsWith('/users/login')) return res({ token: 'tok', user: {} });
+      if (u.endsWith('/api/v1/keys')) return res([{ id: 'kx', pubkey: X, is_primary: true }]);
+      if (u.endsWith('/nostrconnect/session')) return res({ success: true });
+      if (u.endsWith('/auth/challenge')) return res({ challenge: 'c', nonce: 'n' });
+      if (u.endsWith('/auth/verify')) {
+        onVerify();
+        return res({ access_token: 'T', expires_at: new Date(Date.now() + 3600e3).toISOString(), user: { pubkey: Y } });
+      }
+      return res({});
+    }),
+  );
+  // Another tab, or an earlier page, left X signed in.
+  setCookie('cloistr_auth_method', 'nip46');
+  setCookie('cloistr_auth_pubkey', X);
+});
+afterEach(() => {
+  root.unmount();
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+});
+
+describe('SharedAuthProvider', () => {
+  beforeEach(() =>
+    mount(h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: h(Page) })));
+
+  it('control: a restore with nothing in its way connects the page and keeps the session', async () => {
+    (await startRestore()).approve(X);
+    await settle();
+    expect(signedInAs()).toBe(X);
+    expect(shared()).toBe(X);
+  });
+
+  it('signed out in another tab while the restore ran: signed in nowhere', async () => {
+    const link = await startRestore();
+    signOutInAnotherTab();
+    link.approve(X);
+    await settle();
+    expect(signedInAs()).toBeNull();
+    expect(shared()).toBeNull();
+    expect(link.signer!.disconnect).toHaveBeenCalled();
+  });
+
+  it('an app cleared the shared session while the restore ran, with no sign-out: the page is still signed in', async () => {
+    const link = await startRestore();
+    session.clearSharedSession();
+    link.approve(X);
+    await settle();
+    expect(signedInAs()).toBe(X);
+    expect(shared(), 'nothing is written back').toBeNull();
+  });
+
+  it("X's old restore finishes DURING a sign-in as Y: refused, then Y is signed in", async () => {
+    const old = await startRestore();
+    signOutInAnotherTab();
+    const mine = await startPasswordSignIn();
+    old.approve(X);
+    await settle();
+    expect(signedInAs()).toBeNull();
+    expect(shared()).toBeNull();
+    mine.approve(Y);
+    await settle();
+    expect(signedInAs()).toBe(Y);
+    expect(shared()).toBe(Y);
+    expect(closed).toBe(1);
+  });
+
+  it("X's old restore finishes AFTER a successful sign-in as Y: Y stays, in the cookies and on the page", async () => {
+    const old = await startRestore();
+    signOutInAnotherTab();
+    (await startPasswordSignIn()).approve(Y);
+    await settle();
+    old.approve(X);
+    await settle();
+    expect(signedInAs()).toBe(Y);
+    expect(page.authState.keys.map((k) => k.pubkey)).toEqual([Y]);
+    expect(shared()).toBe(Y);
+  });
+
+  it('the same with no sign-out in between', async () => {
+    const old = await startRestore();
+    (await startPasswordSignIn()).approve(Y);
+    await settle();
+    old.approve(X);
+    await settle();
+    expect(signedInAs()).toBe(Y);
+    expect(shared()).toBe(Y);
+  });
+
+  it("a valid restore of X lands while signing in as Y: X, then Y, and Y's session is saved", async () => {
+    const old = await startRestore();
+    const mine = await startPasswordSignIn();
+    old.approve(X);
+    await settle();
+    expect([signedInAs(), shared()]).toEqual([X, X]);
+    mine.approve(Y);
+    await settle();
+    expect([signedInAs(), shared()]).toEqual([Y, Y]);
+  });
+
+  it('another tab signed in as Y while X was restoring: this page does not become X', async () => {
+    const link = await startRestore();
+    setCookie('cloistr_auth_method', 'nip07');
+    setCookie('cloistr_auth_pubkey', Y);
+    link.approve(X);
+    await settle();
+    expect(signedInAs()).toBeNull();
+    expect(shared()).toBe(Y);
+  });
+
+  it('a connect link approved, then Cancel before it finished: neither saved nor signed in', async () => {
+    signOutInAnotherTab();
+    relay.holdAnswers = true;
+    const link = await startPasswordSignIn();
+    link.approve(Y);
+    await settle();
+    await click('Cancel');
+    link.answer();
+    await settle();
+    expect(signedInAs()).toBeNull();
+    expect(shared()).toBeNull();
+  });
+
+  it('an extension prompt accepted after Escape: neither saved nor signed in', async () => {
+    signOutInAnotherTab();
+    let accept!: () => void;
+    extension.ask = () => new Promise((r) => (accept = () => r(Y)));
+    await openExtension();
+    await escape();
+    accept();
+    await settle();
+    expect(signedInAs()).toBeNull();
+    expect(shared()).toBeNull();
+  });
+
+  it('an extension prompt given up, X restored, then the prompt accepted: X stays', async () => {
+    let accept!: () => void;
+    extension.ask = () => new Promise((r) => (accept = () => r(Y)));
+    await openExtension();
+    await escape();
+    (await startRestore()).approve(X);
+    await settle();
+    expect(signedInAs()).toBe(X);
+    accept();
+    await settle();
+    expect(signedInAs()).toBe(X);
+    expect(page.authState.keys.map((k) => k.pubkey)).toEqual([X]);
+    expect(shared()).toBe(X);
+  });
+
+  it('an extension prompt refused: says so, is not a sign-in, and an old restore stays refused', async () => {
+    const old = await startRestore();
+    signOutInAnotherTab();
+    extension.ask = async () => Promise.reject(new Error('User rejected'));
+    await openExtension();
+    expect(closed, 'the dialog stays open').toBe(0);
+    expect(modal().textContent).toMatch(/rejected/i);
+    old.approve(X);
+    await settle();
+    expect([signedInAs(), shared()]).toEqual([null, null]);
+
+    // Refused twice, then accepted, then Escape: the good session stays.
+    await click('Browser extension');
+    expect(closed).toBe(0);
+    extension.ask = async () => Y;
+    await click('Browser extension');
+    expect(closed).toBe(1);
+    await escape();
+    expect([signedInAs(), shared()]).toEqual([Y, Y]);
+  });
+
+  it('sign out here, then in again: saved', async () => {
+    (await startRestore()).approve(X);
+    await settle();
+    await endSignerSession(SIGNER);
+    void page.disconnect();
+    await settle();
+    expect([signedInAs(), shared()]).toEqual([null, null]);
+    (await startPasswordSignIn()).approve(Y);
+    await settle();
+    expect([signedInAs(), shared()]).toEqual([Y, Y]);
+  });
+
+  it("disconnecting clears this page's session, but not one another tab has started since", async () => {
+    (await startRestore()).approve(X);
+    await settle();
+    setCookie('cloistr_auth_pubkey', Y);
+    void page.disconnect();
+    await settle();
+    expect(shared()).toBe(Y);
+
+    setCookie('cloistr_auth_pubkey', X);
+    (await startRestore()).approve(X);
+    await settle();
+    void page.disconnect();
+    await settle();
+    expect(shared()).toBeNull();
+  });
+});
+
+describe('BackendAuthProvider', () => {
+  const app = () => mount(h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Page) }));
+  const token = () => localStorage.getItem('access_token');
+
+  it('signed out in another tab while the page-load restore ran: no token, signed in nowhere', async () => {
+    await app();
+    const link = links[0];
+    signOutInAnotherTab();
+    link.approve(X);
+    await settle();
+    expect([token(), shared()]).toEqual([null, null]);
+  });
+
+  it('signed out in another tab while the server was checking: no token, signed in nowhere', async () => {
+    await app();
+    onVerify = signOutInAnotherTab;
+    links[0].approve(X);
+    await settle();
+    expect([token(), shared()]).toEqual([null, null]);
+    expect(signedInAs()).toBeNull();
+  });
+
+  it('a sign-in through the dialog after a sign-out: token and shared session', async () => {
+    signOutInAnotherTab();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) =>
+      String(u).endsWith('/api/v1/session') ? new Response('{"authenticated":false}') : base(u, i));
+    await app();
+    (await startPasswordSignIn()).approve(Y);
+    await settle();
+    expect(token()).toBe('T');
+    expect(shared()).toBe(Y);
+    expect(signedInAs()).toBe(Y);
+  });
+});

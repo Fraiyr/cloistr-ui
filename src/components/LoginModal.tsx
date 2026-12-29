@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import { beginSignIn, type SignInAttempt } from '../lib/session.js';
+import { claimConnection } from '../lib/connectionOrigin.js';
 import QRCode from 'qrcode';
 import type { NostrConnectSession } from '@cloistr/auth';
 import {
@@ -130,30 +131,34 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // A real modal dialog: focus moves in when it opens, Tab stays inside,
   // Escape closes it, and closing gives focus back to what had it before.
-  // The sign-in the person started here, until it works or is given up. A
-  // failure or Cancel withdraws its record (lib/session.ts beginSignIn).
+  // The sign-in the person started here, until it works or is given up. Its
+  // saves carry it (lib/session.ts beginSignIn).
   const signInRef = useRef<SignInAttempt | null>(null);
+  const connectedRef = useRef(false);
+  connectedRef.current = !!authState.isConnected;
+  // The app closed or removed the dialog itself: it worked if the page is
+  // connected (apps close on that), otherwise it was given up.
+  const settleSignIn = () => {
+    if (connectedRef.current) signInRef.current?.done();
+    else signInRef.current?.abandon();
+    signInRef.current = null;
+  };
   useEffect(() => {
-    if (!isOpen && signInRef.current) {
-      // Closed without Cancel: the sign-in finished.
-      signInRef.current.done();
-      signInRef.current = null;
-    }
+    if (!isOpen) settleSignIn();
   }, [isOpen]);
-  // Unmounted mid-attempt (navigated away, the app removed the dialog): given up.
-  useEffect(() => () => signInRef.current?.abandon(), []);
-  // The real outcome of the auth layer's next connect. Its connectNip07 and
-  // connectNip46 report a failure (a refused extension prompt) only through
-  // authState, and the copy this render holds is from before the call.
+  useEffect(() => () => settleSignIn(), []);
+  // Whether a connect that has just returned worked. The auth layer's
+  // connectNip07 and connectNip46 report a failure (a refused extension prompt)
+  // only through authState, and the copy a handler holds is from before the
+  // call. So render again and read it then.
   const outcomeWaiters = useRef<Array<(ok: boolean) => void>>([]);
+  const [outcomeAsked, askOutcome] = useState(0);
   useEffect(() => {
-    if (authState.isConnecting) return;
-    if (!authState.isConnected && !authState.error) return;
-    const ok = authState.isConnected && !authState.error;
     const waiting = outcomeWaiters.current;
     outcomeWaiters.current = [];
-    waiting.forEach((resolve) => resolve(ok));
-  }, [authState.isConnecting, authState.isConnected, authState.error]);
+    waiting.forEach((resolve) => resolve(!!authState.isConnected && !authState.error));
+    // Only when asked: authState is read as of that render.
+  }, [outcomeAsked]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -272,16 +277,6 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   // Local error (form-level; distinct from authState.error which is auth-layer)
   const [localError, setLocalError] = useState<string | null>(null);
-  // A sign-in that fails (an error is shown) withdraws its record, unless its
-  // connect link is still open: another signer app can still approve it, and
-  // that sign-in must count. Cancel, closing or a new attempt end it then.
-  useEffect(() => {
-    if ((localError || authState.error) && signInRef.current && !nostrConnectSessionRef.current) {
-      signInRef.current.abandon();
-      signInRef.current = null;
-    }
-  }, [localError, authState.error]);
-
   // Ref to the active nostrconnect session so goBack() can abort it.
   const nostrConnectSessionRef = useRef<{ cancel(): void } | null>(null);
 
@@ -306,14 +301,6 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     }
   };
 
-  // A step of a sign-in already under way (Approve on the consent screen, the
-  // connect after a passkey or Lightning, Try again) CONTINUES it: same
-  // record, and its connect link is left alone, since that link may be the
-  // very one being approved. Only Cancel, closing or a failure ends it.
-  const startSignIn = () => {
-    if (signInRef.current) return;
-    signInRef.current = beginSignIn();
-  };
   const abandonSignIn = () => {
     signInRef.current?.abandon();
     signInRef.current = null;
@@ -326,6 +313,29 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     nostrConnectSessionRef.current = null;
     attemptRef.current++;
     retryRef.current = null;
+  };
+
+  /**
+   * The person starts a sign-in: a button, a form, Try again. Replaces any
+   * earlier one. Its later steps (the connect after a passkey or Lightning,
+   * Approve on the consent screen) continue it and must NOT call this: it
+   * cancels the open connect link, which may be the one being approved.
+   */
+  const startSignIn = (): SignInAttempt => {
+    endAttempt();
+    return (signInRef.current = beginSignIn());
+  };
+  /** False once this sign-in was cancelled or replaced: its late answers count for nothing. */
+  const current = (signIn: SignInAttempt | null) => signIn !== null && signInRef.current === signIn;
+
+  /** It worked. A connection still on its way may land and save after this. */
+  const signInDone = () => {
+    signInRef.current?.done();
+    signInRef.current = null;
+  };
+  const finish = () => {
+    signInDone();
+    onClose();
   };
 
   const goBack = () => {
@@ -361,11 +371,11 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   // Closing (X, Escape, a click outside) ends a sign-in under way exactly as
-  // Cancel does. From the connecting or consent step it also goes back to the
-  // first screen, so reopening never shows a dead "Connecting". Any other
-  // screen is kept, as before.
+  // Cancel does. From a step that waits (connecting, consent, the Lightning
+  // code) it also goes back to the first screen, so reopening never shows a
+  // dead one. Any other screen is kept, as before.
   const dismiss = () => {
-    if (screen === 'pending' || screen === 'consent') goBack();
+    if (['pending', 'consent', 'lightning', 'lightning-confirm'].includes(screen)) goBack();
     else endAttempt();
     onClose();
   };
@@ -382,8 +392,16 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     onUri: (uri: string, session: NostrConnectSession) => void | Promise<void>,
   ): Promise<boolean> => {
     let approved: Promise<unknown> | null = null;
+    // The connection this makes belongs to the sign-in under way, whatever
+    // else finishes meanwhile, and even if that sign-in is given up first.
+    const claim =
+      signInRef.current && claimConnection(signInRef.current, { method: 'nip46', untilApproved: true });
     await connectViaNostrConnect(undefined, (uri, session) => {
       approved = session.approved;
+      session.approved.then(
+        (signer) => claim?.approved(signer),
+        () => claim?.release(),
+      );
       void onUri(uri, session);
     });
     if (!approved) return false;
@@ -406,42 +424,40 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     return true;
   };
 
-  /** Resolves with whether the connect about to start worked (see outcomeWaiters). */
-  const nextAuthOutcome = () =>
+  const connectWorked = () =>
     new Promise<boolean>((resolve) => {
       outcomeWaiters.current.push(resolve);
+      askOutcome((n) => n + 1);
     });
+
+  /** An extension or bunker connect, which reports a failure only through authState. */
+  const connectDirectly = async (
+    kind: { method: 'nip07' | 'nip46'; bunkerUrl?: string },
+    connect: () => Promise<unknown>,
+  ) => {
+    const signIn = startSignIn();
+    const claim = claimConnection(signIn, kind);
+    await connect();
+    if (!(await connectWorked())) {
+      claim.release();
+      if (current(signIn)) abandonSignIn(); // refused or failed: the error is on screen
+      return;
+    }
+    if (!current(signIn)) return; // accepted after Cancel: the provider lets go of it
+    signedInWithoutSignerSession(signerUrl);
+    finish();
+  };
 
   const handleNip07 = async () => {
     setLocalError(null);
-    startSignIn();
-    const outcome = nextAuthOutcome();
-    await connectNip07();
-    if (!(await outcome)) {
-      abandonSignIn(); // refused or failed: the error is on screen
-      return;
-    }
-    signedInWithoutSignerSession(signerUrl);
-    signInRef.current?.done();
-    signInRef.current = null;
-    onClose();
+    await connectDirectly({ method: 'nip07' }, () => connectNip07());
   };
 
   const handleBunkerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     if (!isValidBunkerUrl(bunkerUrl)) return;
-    startSignIn();
-    const outcome = nextAuthOutcome();
-    await connectNip46({ bunkerUrl });
-    if (!(await outcome)) {
-      abandonSignIn();
-      return;
-    }
-    signedInWithoutSignerSession(signerUrl);
-    signInRef.current?.done();
-    signInRef.current = null;
-    onClose();
+    await connectDirectly({ method: 'nip46', bunkerUrl }, () => connectNip46({ bunkerUrl }));
   };
 
 
@@ -457,6 +473,11 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   //    - error                   → surface error message.
   const handleLoginWithCloistr = async () => {
     startSignIn();
+    await continueWithCloistr();
+  };
+
+  /** The same for a sign-in already under way (after a passkey or Lightning). */
+  const continueWithCloistr = async () => {
     const attempt = ++attemptRef.current;
     retryRef.current = () => handleLoginWithCloistr();
     await loginWithCloistrAttempt(attempt);
@@ -472,7 +493,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     // set the signer's .cloistr.xyz session, so just close — the signer's own
     // auth resolves from the session. (Never fall back to a browser extension.)
     if (mode === 'session') {
-      onClose();
+      finish();
       return;
     }
 
@@ -512,7 +533,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       const ok = await connectConfirmed((uri, session) => {
         adoptSession(attempt, uri, session);
       });
-      if (ok && live(attempt)) onClose();
+      if (ok && live(attempt)) finish();
       return;
     }
 
@@ -553,13 +574,13 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           setScreen('consent');
         } else if (body.success) {
           // SSO win — signed in silently
-          if (live(attempt)) onClose();
+          if (live(attempt)) finish();
         }
       } catch {
         if (live(attempt)) setLocalError('Network error during session connect');
       }
     });
-    if (ok && live(attempt)) onClose();
+    if (ok && live(attempt)) finish();
   };
 
   // Passkey (WebAuthn) discoverable login. Authenticates the account, which
@@ -572,7 +593,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       setLocalError('Passkeys are not supported in this browser');
       return;
     }
-    startSignIn();
+    const signIn = startSignIn();
     dropPendingSignOuts();
     try {
       const api = `${signerUrl}/api/v1`;
@@ -600,6 +621,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         publicKey: requestOptions,
         mediation: 'optional',
       })) as PublicKeyCredential | null;
+      if (!current(signIn)) return;
       if (!credential) throw new Error('No passkey selected');
 
       const resp = credential.response as AuthenticatorAssertionResponse;
@@ -626,14 +648,17 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       }
 
       signerSessionReplaced();
+      if (!current(signIn)) return;
       // Cookie is set. In session mode the caller resolves auth itself; in
       // connect mode reuse the SSO path to finish the nostrconnect handshake.
       if (mode === 'session') {
-        onClose();
+        finish();
         return;
       }
-      await handleLoginWithCloistr();
+      await continueWithCloistr();
     } catch (err) {
+      if (!current(signIn)) return;
+      abandonSignIn();
       // User cancelling the passkey prompt throws NotAllowedError — treat as a
       // quiet no-op rather than a scary error.
       if ((err as Error).name === 'NotAllowedError') return;
@@ -643,6 +668,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
   const startLightningStatusPoll = (capturedSessionId: string) => {
     stopLightningPoll();
+    const signIn = signInRef.current;
     const api = `${signerUrl}/api/v1`;
     const interval = setInterval(() => {
       void (async () => {
@@ -651,6 +677,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
             `${api}/users/lightning/status?session_id=${encodeURIComponent(capturedSessionId)}`,
             { credentials: 'include' },
           );
+          if (!current(signIn)) return; // cancelled while this poll was out
           if (!statusRes.ok) {
             const b = await statusRes.json().catch(() => ({}));
             const status = (b as { status?: string }).status;
@@ -676,10 +703,10 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           stopLightningPoll();
           signerSessionReplaced();
           if (mode === 'session') {
-            onClose();
+            finish();
             return;
           }
-          await handleLoginWithCloistr();
+          await continueWithCloistr();
         } catch {
           // transient network error — keep polling
         }
@@ -696,7 +723,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   //    - success  → cookie is set; run SSO tail (or onClose in session mode)
   //    - expired  → stop, show inline error
   const handleLightningStart = async () => {
-    startSignIn();
+    const signIn = startSignIn();
+    stopLightningPoll();
     dropPendingSignOuts();
     setLocalError(null);
     try {
@@ -715,6 +743,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         session_id: string;
       };
 
+      if (!current(signIn)) return;
       setLightningLnurl(lnurl);
       setLightningCopied(false);
       setLightningSessionId(sessionId);
@@ -722,7 +751,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
 
       startLightningStatusPoll(sessionId);
     } catch (err) {
-      setLocalError((err as Error).message);
+      if (current(signIn)) setLocalError((err as Error).message);
     }
   };
 
@@ -730,7 +759,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // so the victim can reject a bind to the attacker's account.
   const handleLightningConfirm = async (confirm: boolean) => {
     if (!lightningSessionId || lightningConfirmBusy) return;
-    startSignIn();
+    const signIn = signInRef.current; // a later step of the same sign-in
     setLocalError(null);
     setLightningConfirmBusy(true);
     try {
@@ -781,11 +810,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       }
       if (confirm) {
         signerSessionReplaced();
+        if (!current(signIn)) return;
         if (mode === 'session') {
-          onClose();
+          finish();
           return;
         }
-        await handleLoginWithCloistr();
+        await continueWithCloistr();
       } else {
         setLocalError('That wallet key was removed from that account.');
         setScreen('method');
@@ -812,6 +842,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // connect session this approves.
   const handleConsentApprove = async () => {
     if (!consentUri || !consentKeyId) return;
+    const signIn = signInRef.current;
     setConsentBusy(true);
     setLocalError(null);
     try {
@@ -821,6 +852,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         credentials: 'include',
         body: JSON.stringify({ uri: consentUri, key_id: consentKeyId, consent: true }),
       });
+      if (!current(signIn)) return; // cancelled meanwhile
       if (!sessionRes.ok) {
         const b = await sessionRes.json().catch(() => ({}));
         setLocalError((b as { error?: string }).error ?? 'Approval failed');
@@ -828,12 +860,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       }
       const body = (await sessionRes.json()) as { success?: boolean };
       if (body.success) {
-        onClose();
+        finish();
       } else {
         setLocalError('Approval did not succeed');
       }
     } catch {
-      setLocalError('Network error during consent approval');
+      if (current(signIn)) setLocalError('Network error during consent approval');
     } finally {
       setConsentBusy(false);
     }
@@ -843,8 +875,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // In 'session' mode: returns the JWT to the caller via onSession().
   // In 'connect' mode: POST /users/login → GET /keys → connectViaNostrConnect auto-approved.
   const handleLogin = async (e?: React.FormEvent, creds?: { username: string; password: string }) => {
-    startSignIn();
     e?.preventDefault();
+    startSignIn();
     const c = creds ?? { username: lf.username, password: lf.password };
     const attempt = ++attemptRef.current;
     retryRef.current = () => handleLogin(undefined, c);
@@ -877,6 +909,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       const token = loginBody.token;
       if (!token) throw new Error('Login response missing token');
       signerSessionReplaced();
+      if (!live(attempt)) return; // cancelled while the signer was checking
       // Only worth a screen when the user asked for more than this session:
       // tell them what they actually got (the signer may grant less).
       const grant =
@@ -890,7 +923,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           password: c.password,
           username: c.username,
         });
-        onClose();
+        finish();
         return;
       }
 
@@ -932,10 +965,11 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       if (!live(attempt)) return;
       if (ok) {
         if (grant) {
+          signInDone();
           setGrantNote(grant);
           setScreen('granted');
         } else {
-          onClose();
+          finish();
         }
       }
     } catch (err) {
@@ -956,7 +990,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       setLocalError('Passwords do not match');
       return;
     }
-    startSignIn();
+    const signIn = startSignIn();
     setSuBusy(true);
     try {
       const api = `${signerUrl}/api/v1`;
@@ -989,6 +1023,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       const loginBody = (await login.json()) as { token?: string; expires_at?: string; user?: unknown };
       const token = loginBody.token;
       if (!token) throw new Error('Login response missing token');
+      if (!current(signIn)) return;
 
       if (mode === 'session') {
         await onSession?.({
@@ -998,7 +1033,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
           password: su.password,
           username: su.username,
         });
-        onClose();
+        finish();
         return;
       }
 
@@ -1042,9 +1077,9 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
         }
       });
 
-      if (ok && live(attempt)) onClose();
+      if (ok && live(attempt)) finish();
     } catch (err) {
-      setLocalError((err as Error).message);
+      if (current(signIn)) setLocalError((err as Error).message);
     } finally {
       setSuBusy(false);
       setSuStatus(null);

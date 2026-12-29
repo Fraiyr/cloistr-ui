@@ -4,11 +4,7 @@
  * signer's session exists after them, so the dialog connects through it):
  * the first sign-in works, then sign out and sign in again on the same page.
  * WebAuthn, the wallet (status polling) and the signer are faked at the
- * browser's edge. Otherwise as signInAgainDialog.test.tsx: sign out, then sign in again on the same page through the real Sign In
- * dialog inside the real SharedAuthProvider: its connect effect saves the
- * shared session (so other apps are signed in), and it is still there after a
- * reload. A sign-in given up (Cancel, wrong password) does not let an old
- * restore write the session back.
+ * browser's edge. Then the ways each can stop short.
  *
  * Fake: fetch, and the relay-level auth layer (a small store that flips to
  * connected the way @cloistr/auth does). Real: SharedAuthProvider, LoginModal,
@@ -119,7 +115,6 @@ import { endSignerSession } from '../lib/signOut.js';
 declare const jsdom: { reconfigure(o: { url: string }): void };
 
 const SIGNER = 'https://signer.cloistr.xyz';
-const BUNKER = 'bunker://' + '12'.repeat(32) + '?relay=wss%3A%2F%2Frelay.test';
 let loginStatus = 200;
 let approvalStatus = 200;
 let root: Root;
@@ -189,26 +184,6 @@ const modal = () => document.querySelector('.cloistr-modal') as HTMLElement;
 const button = (text: string) =>
   [...modal().querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement;
 const flush = () => act(async () => {});
-function type(id: string, v: string) {
-  const el = modal().querySelector<HTMLInputElement>(`#${id}`)!;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-  act(() => {
-    setter.call(el, v);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-async function submit() {
-  await act(async () => {
-    modal().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-  });
-  await flush();
-}
-async function passwordSignIn() {
-  act(() => button('Sign in').click());
-  type('lf-username', 'alice');
-  type('lf-password', 'correct horse');
-  await submit();
-}
 async function savedAndSurvivesReload(method: string) {
   await flush();
   expect(session.getSharedSession(), 'shared session saved').toMatchObject({ method, pubkey: PK });
@@ -223,6 +198,9 @@ const oldRestoreSaves = () => session.saveSharedSession({ method: 'nip46', pubke
 // ── The browser's edge: WebAuthn, the wallet, the signer ──────────────────
 let consentRequired = false;
 let confirmAccount = false;
+let lightningExpired = false;
+let passkeyDismissed = false;
+let connectFails = false;
 function signerWithSession() {
   const base = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
   const res = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
@@ -235,10 +213,15 @@ function signerWithSession() {
       if (u.endsWith('/users/passkey/login/finish')) return res({ ok: true });
       if (u.endsWith('/users/lightning/challenge')) return res({ lnurl: 'LNURL1TEST', k1: 'k', session_id: 'ln' });
       if (u.includes('/users/lightning/status')) {
+        if (lightningExpired) return res({ status: 'expired' }, 400);
         return confirmAccount ? res({ success: false, status: 'confirm_account', username: 'alice' }) : res({ success: true });
       }
       if (u.endsWith('/users/lightning/confirm')) return res({ ok: true });
       if (u.endsWith('/nostrconnect/session')) {
+        if (connectFails) {
+          attempts[attempts.length - 1].fail('Timed out');
+          return res({ error: 'Timed out' }, 504);
+        }
         const body = JSON.parse(String(init?.body ?? '{}')) as { consent?: boolean };
         if (consentRequired && !body.consent) return res({ consent_required: true, app_id: 'tasks', app_name: 'Tasks' });
         attempts[attempts.length - 1].approve();
@@ -250,7 +233,7 @@ function signerWithSession() {
   Object.defineProperty(navigator, 'credentials', {
     configurable: true,
     value: {
-      get: async () => ({
+      get: async () => passkeyDismissed ? Promise.reject(Object.assign(new Error('dismissed'), { name: 'NotAllowedError' })) : ({
         id: 'cred',
         rawId: new ArrayBuffer(4),
         type: 'public-key',
@@ -325,6 +308,9 @@ async function inOutIn(signIn: () => Promise<void>) {
 beforeEach(() => {
   consentRequired = false;
   confirmAccount = false;
+  lightningExpired = false;
+  passkeyDismissed = false;
+  connectFails = false;
 });
 
 describe('passkey', () => {
@@ -341,5 +327,74 @@ describe('Lightning wallet', () => {
     confirmAccount = true;
     consentRequired = true;
     await inOutIn(lightning);
+  });
+});
+
+describe('an existing signer session (Try again after the connect failed: no credentials asked)', () => {
+  const tryAgain = async () => {
+    connectFails = true;
+    act(() => button('Other ways to sign in').click());
+    await act(async () => button('Passkey').click());
+    await settle();
+    expect(session.getSharedSession()).toBeNull();
+    connectFails = false;
+    await act(async () => button('Try again').click());
+    await approveConsentIfAsked();
+  };
+  it('signs in, out, and in again', () => inOutIn(tryAgain));
+  it('the same when the app asks for consent', async () => {
+    consentRequired = true;
+    await inOutIn(tryAgain);
+  });
+});
+
+describe('stopping short', () => {
+  const notSignedIn = async () => {
+    await settle();
+    expect(store.state.isConnected).toBe(false);
+    expect(session.getSharedSession()).toBeNull();
+    expect(oldRestoreSaves(), 'the old restore').toBe(false);
+  };
+  /** Up to the consent step, then refuse. */
+  const refuseConsent = async () => {
+    consentRequired = true;
+    signerWithSession();
+    act(() => button('Other ways to sign in').click());
+    await act(async () => button('Passkey').click());
+    await settle();
+    expect(modal().textContent).toContain('Tasks');
+    await act(async () => button('Cancel').click());
+  };
+
+  it('consent refused: not signed in, and a late approval of the same link changes nothing', async () => {
+    await refuseConsent();
+    await act(async () => attempts[0].approve());
+    await notSignedIn();
+  });
+
+  it('consent refused once, then approved on a second try', async () => {
+    await refuseConsent();
+    await passkey();
+    await savedAndSurvivesReload('nip46');
+  });
+
+  it('passkey prompt dismissed: not signed in, and it works on the next try', async () => {
+    passkeyDismissed = true;
+    signerWithSession();
+    act(() => button('Other ways to sign in').click());
+    await act(async () => button('Passkey').click());
+    await notSignedIn();
+    passkeyDismissed = false;
+    await act(async () => button('Passkey').click());
+    await settle();
+    await savedAndSurvivesReload('nip46');
+  });
+
+  it('Lightning code expired: says so, not signed in', async () => {
+    lightningExpired = true;
+    signerWithSession();
+    await lightning();
+    expect(modal().textContent).toContain('expired');
+    await notSignedIn();
   });
 });

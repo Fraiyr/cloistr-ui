@@ -57,8 +57,12 @@ import {
   isSignedOut,
   beginSignIn,
   beginRestore,
+  checkSharedSave,
+  endsConnection,
 } from '../lib/session.js';
 import type { SharedSession, SaveOrigin } from '../lib/session.js';
+import { claimConnection, originOfConnection } from '../lib/connectionOrigin.js';
+import { useConnectionGuard } from '../lib/useConnectionGuard.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
 import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked } from '../lib/signOut.js';
 import {
@@ -249,6 +253,11 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   useEffect(() => {
     resolveSignerRef.current = resolveSigner;
   }, [resolveSignerRef, resolveSigner]);
+
+  // A connection a sign-out or Cancel has overtaken is dropped. Before the
+  // exchange effect below, which asks where the signer came from. The shared
+  // session is saved by the exchange, not with the connection.
+  useConnectionGuard({ ownsSharedSession: false });
 
   // ==========================================
   // Utilities
@@ -520,6 +529,17 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     async (signer: SignerInterface, origin: SaveOrigin) => {
       const signOuts = signOutCountRef.current;
       const pubkey = await signer.getPublicKey();
+      // Signed out (here or in another tab), cancelled, or replaced by another
+      // sign-in since this one began: sign in to nothing.
+      const stopIfOvertaken = (as: string) => {
+        if (
+          signOutCountRef.current === signOuts &&
+          !endsConnection(checkSharedSave({ method: 'nip07', pubkey: as }, origin))
+        ) return;
+        if (ssoSignerRef.current === signer) void disconnectRef.current();
+        throw new Error('Signed out before sign-in finished');
+      };
+      stopIfOvertaken(pubkey);
 
       // Get challenge from backend
       const challengeResponse = await fetch(`${config.apiBase}${config.challengeEndpoint}`);
@@ -564,9 +584,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
       const authResult = await verifyResponse.json();
 
-      if (signOutCountRef.current !== signOuts) {
-        throw new Error('Signed out before sign-in finished');
-      }
+      stopIfOvertaken(authResult.user.pubkey);
 
       // Store auth data
       localStorage.setItem('access_token', authResult.access_token);
@@ -588,9 +606,10 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   );
 
   const loginWithExtension = useCallback(async () => {
-    // Recorded from the start (the exchange saves the shared session before it
-    // returns), withdrawn if it fails: lib/session.ts beginSignIn.
+    // Its saves carry this attempt (lib/session.ts beginSignIn), and so does
+    // the connection connectNip07Ctx makes.
     const attempt = beginSignIn();
+    const claim = claimConnection(attempt, { method: 'nip07' });
     setLoading(true);
     setAuthError(null);
 
@@ -604,6 +623,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       signedInWithoutSignerSession(config.signerUrl);
       attempt.done();
     } catch (error) {
+      claim.release();
       attempt.abandon();
       const message = error instanceof Error ? error.message : 'Login failed';
       setAuthError(message);
@@ -888,8 +908,10 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     if (exchangeBusyRef.current === signOuts) return;
     exchangedSignerRef.current = ssoSigner;
     exchangeBusyRef.current = signOuts;
-    // A restore: refused if anyone signed out since it began.
-    performBackendAuth(ssoSigner, { restore: beginRestore() }).catch(() => {
+    // The restore or sign-in that made this connection, from its beginning. One
+    // from anywhere else (a key switch) counts as a restore beginning now.
+    const origin = originOfConnection(ssoSigner) ?? { restore: beginRestore() };
+    performBackendAuth(ssoSigner, origin).catch(() => {
       // Allow a retry on a later change (e.g. manual re-attempt), but not with
       // a signer the user has signed out of.
       if (signOutCountRef.current === signOuts) exchangedSignerRef.current = null;

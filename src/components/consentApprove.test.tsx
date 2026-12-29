@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Sign out, then sign in again on the same page through the real Sign In
- * dialog inside the real SharedAuthProvider: its connect effect saves the
- * shared session (so other apps are signed in), and it is still there after a
- * reload. A sign-in given up (Cancel, wrong password) does not let an old
- * restore write the session back.
+ * An app asking for consent the first time: Approve must complete the sign-in
+ * under way, not cancel the connect link it approves (found by cloistr-pr).
  *
  * Fake: fetch, and the relay-level auth layer (a small store that flips to
  * connected the way @cloistr/auth does). Real: SharedAuthProvider, LoginModal,
@@ -111,7 +108,6 @@ import { endSignerSession } from '../lib/signOut.js';
 declare const jsdom: { reconfigure(o: { url: string }): void };
 
 const SIGNER = 'https://signer.cloistr.xyz';
-const BUNKER = 'bunker://' + '12'.repeat(32) + '?relay=wss%3A%2F%2Frelay.test';
 let loginStatus = 200;
 let approvalStatus = 200;
 let root: Root;
@@ -177,36 +173,6 @@ const modal = () => document.querySelector('.cloistr-modal') as HTMLElement;
 const button = (text: string) =>
   [...modal().querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement;
 const flush = () => act(async () => {});
-function type(id: string, v: string) {
-  const el = modal().querySelector<HTMLInputElement>(`#${id}`)!;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-  act(() => {
-    setter.call(el, v);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-async function submit() {
-  await act(async () => {
-    modal().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-  });
-  await flush();
-}
-async function passwordSignIn() {
-  act(() => button('Sign in').click());
-  type('lf-username', 'alice');
-  type('lf-password', 'correct horse');
-  await submit();
-}
-async function savedAndSurvivesReload(method: string) {
-  await flush();
-  expect(session.getSharedSession(), 'shared session saved').toMatchObject({ method, pubkey: PK });
-  vi.resetModules();
-  const fresh = await import('../lib/session.js');
-  expect(fresh.getSharedSession()?.pubkey, 'after a reload').toBe(PK);
-}
-/** An old restore, begun before the sign-out, finishing now. */
-const oldRestoreSaves = () => session.saveSharedSession({ method: 'nip46', pubkey: OLD });
-
 describe('first approval of an app', () => {
   it('Approve on the consent step completes the sign-in', async () => {
     const base = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;

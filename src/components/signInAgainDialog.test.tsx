@@ -3,8 +3,8 @@
  * Sign out, then sign in again on the same page through the real Sign In
  * dialog inside the real SharedAuthProvider: its connect effect saves the
  * shared session (so other apps are signed in), and it is still there after a
- * reload. A sign-in given up (Cancel, wrong password) does not let an old
- * restore write the session back.
+ * reload. An old restore never writes the session back, whatever the sign-in
+ * is doing.
  *
  * Fake: fetch, and the relay-level auth layer (a small store that flips to
  * connected the way @cloistr/auth does). Real: SharedAuthProvider, LoginModal,
@@ -261,10 +261,33 @@ describe('a sign-in given up does not let an old restore back in', () => {
     expect(oldRestoreSaves()).toBe(false);
   });
 
-  it('the old restore saved while the sign-in was under way, then Cancel: that session is cleared', async () => {
+  it('nor while it is still under way', async () => {
     await passwordSignIn();
-    expect(oldRestoreSaves()).toBe(true);
+    expect(oldRestoreSaves()).toBe(false);
+    await act(async () => attempts[0].approve());
+    expect(oldRestoreSaves()).toBe(false);
+    await savedAndSurvivesReload('nip46');
+  });
+
+  it('connecting timed out, then the extension accepted, then Escape: the good session stays', async () => {
+    await passwordSignIn();
+    await act(async () => attempts[0].fail('Timed out'));
     await act(async () => button('Cancel').click());
-    expect(session.getSharedSession()).toBeNull();
+    act(() => button('Other ways to sign in').click());
+    await act(async () => button('Browser extension').click());
+    await flush();
+    expect(onClose, 'the dialog closes itself').toHaveBeenCalledTimes(1);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await savedAndSurvivesReload('nip07');
+  });
+
+  it('an invalid bunker address', async () => {
+    act(() => button('Other ways to sign in').click());
+    act(() => button('Remote signer').click());
+    type('bunker-url', 'nonsense');
+    await submit();
+    expect(oldRestoreSaves()).toBe(false);
   });
 });

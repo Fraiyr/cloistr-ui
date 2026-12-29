@@ -23,7 +23,12 @@ const LOGOUT = `${SIGNER}/api/v1/users/session/logout`;
 const SIGNED_OUT = { pubkey: null, activePubkey: null, keys: [], isConnected: false, isConnecting: false, isSwitching: false, method: null, error: null };
 const SIGNED_IN = { ...SIGNED_OUT, pubkey: PK, activePubkey: PK, keys: [{ pubkey: PK, method: 'nip46' }], isConnected: true, method: 'nip46' };
 
-const m = vi.hoisted(() => ({ auth: {} as Record<string, any> }));
+const m = vi.hoisted(() => ({ auth: {} as Record<string, any>, startNostrConnect: null as any }));
+// The page-load restore opens its own signer session.
+vi.mock('@cloistr/auth', async (orig) => ({
+  ...(await orig<typeof import('@cloistr/auth')>()),
+  startNostrConnect: () => m.startNostrConnect(),
+}));
 vi.mock('../auth/index.js', () => ({
   AuthProvider: ({ children }: { children: ReactNode }) => children,
   useNostrAuth: () => m.auth,
@@ -68,7 +73,7 @@ async function load(node: ReactNode) {
   notice()?.remove();
   m.auth.authState = SIGNED_OUT;
   m.auth.signer = null;
-  m.auth.connectViaNostrConnect.mockClear();
+  m.startNostrConnect.mockClear();
   root = createRoot(container);
   await render(node);
   await advance(40_000);
@@ -125,6 +130,7 @@ beforeEach(() => {
     connectViaNostrConnect: vi.fn(async () => { throw new Error('no relay in this test'); }),
     setActiveKey: vi.fn(), setKeys: vi.fn(), registerKey: vi.fn(), connectNip07: vi.fn(), connectNip46: vi.fn(),
   };
+  m.startNostrConnect = vi.fn(() => { throw new Error('no relay in this test'); });
   calls = [];
   logoutReply = reply(200);
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
@@ -266,7 +272,7 @@ describe.each([
 ])('%s on the next page load', (_, app) => {
   it('restores the signer session when nobody signed out (control)', async () => {
     await load(app());
-    expect(m.auth.connectViaNostrConnect).toHaveBeenCalled();
+    expect(m.startNostrConnect).toHaveBeenCalled();
   });
 
   it.each(FAILURES)('does not sign the user back in after the signer %s', async (__, answer) => {
@@ -275,7 +281,7 @@ describe.each([
     await clickSignOut();
     await advance(5_000);
     await load(app());
-    expect(m.auth.connectViaNostrConnect).not.toHaveBeenCalled();
+    expect(m.startNostrConnect).not.toHaveBeenCalled();
     expect(container.textContent).toBe('app');
   });
 
@@ -284,7 +290,7 @@ describe.each([
     await render(h(UserMenu));
     await clickSignOut();
     await load(app());
-    expect(m.auth.connectViaNostrConnect).not.toHaveBeenCalled();
+    expect(m.startNostrConnect).not.toHaveBeenCalled();
   });
 
   it('restores again once a password sign-in has replaced the session', async () => {
@@ -293,7 +299,7 @@ describe.each([
     await signInWithPassword();
     expect(marker()).toBe(false);
     await load(app());
-    expect(m.auth.connectViaNostrConnect).toHaveBeenCalled();
+    expect(m.startNostrConnect).toHaveBeenCalled();
   });
 
   it('an extension sign-in does not lift it: nothing is restored on later loads', async () => {
@@ -304,7 +310,7 @@ describe.each([
     expect(notice()).toBeNull();
     for (let i = 0; i < 2; i++) {
       await load(app());
-      expect(m.auth.connectViaNostrConnect).not.toHaveBeenCalled();
+      expect(m.startNostrConnect).not.toHaveBeenCalled();
       expect(marker()).toBe(true);
     }
     // The extension sign-in is untouched.
@@ -331,7 +337,7 @@ describe.each([
     await clickSignOut();
     await advance(0);
     await load(app());
-    expect(m.auth.connectViaNostrConnect).toHaveBeenCalled();
+    expect(m.startNostrConnect).toHaveBeenCalled();
   });
 });
 
@@ -396,9 +402,8 @@ describe('a restore still running when the user signs out', () => {
     let connected!: (signer: unknown) => void;
     const cancel = vi.fn();
     m.auth.authState = SIGNED_OUT;
-    m.auth.connectViaNostrConnect = vi.fn(async (_p: unknown, onUri: (uri: string, s: unknown) => Promise<void>) => {
-      await onUri('nostrconnect://x', { approved: new Promise((r) => { connected = r; }), cancel });
-    });
+    const approved = new Promise((r) => { connected = r; });
+    m.startNostrConnect = vi.fn(() => ({ uri: 'nostrconnect://x', approved, cancel }));
     const base = globalThis.fetch;
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
       url.endsWith('/nostrconnect/session') ? reply(200, { success: true })() : base(url, init));
@@ -409,11 +414,11 @@ describe('a restore still running when the user signs out', () => {
     await clickSignOut();
     await advance(0);
     expect(cancel).toHaveBeenCalled();
-    m.auth.disconnect.mockClear();
-    connected({}); // it had already got through
+    const signer = { getPublicKey: async () => PK, disconnect: vi.fn() };
+    connected(signer); // it had already got through
     await advance(0);
     expect(m.auth.registerKey).not.toHaveBeenCalled();
-    expect(m.auth.disconnect).toHaveBeenCalled();
+    expect(signer.disconnect, 'its connection is closed').toHaveBeenCalled();
     expect(document.cookie).toContain('cloistr_signed_out=1');
   });
 });
