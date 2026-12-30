@@ -7,7 +7,7 @@ Line numbers are from each repo's default branch on 2026-12-29.
 ## What changes for every app
 
 - Sign out shows at once; the signer is told afterwards. Do not wait for it in your own sign-out either.
-- A page that is open while the person signs out, or someone else signs in, in another Cloistr app signs out by itself, without a reload. Keep unsent drafts in `sessionStorage`; the library does not touch it.
+- A page that is open while the person signs out, or someone else signs in, in another Cloistr app signs out by itself, without a reload. Keep unsent drafts in `sessionStorage`; the library does not touch it. **Pages and Stash take 0.58.2 only together with keeping an editor's unsaved text**; the other apps need not wait for them.
 - `authState.isConnecting` stays false while a page restores its session. Use `isResolving` or `restoreSettled` from `useSharedSession()`.
 - `connectNip07()` and `connectNip46()` from `useNostrAuth()` do not throw when the person refuses. The reason is in `authState.error`.
 

@@ -255,10 +255,10 @@ describe('the token expires while retries still fail', () => {
 describe('one timer, stopped by sign-out and unmount', () => {
   it('failed API calls during an outage do not add timers', async () => {
     await signedIn();
-    // One for the token, one watching for a sign-out in another app.
+    // One for the token; two watch for a sign-out, and for someone else, elsewhere.
     await advance(0); // jsdom's own storage events
     const idle = vi.getTimerCount();
-    expect(idle).toBe(2);
+    expect(idle).toBe(3);
     routes['/api/auth/refresh'] = reply(503);
     routes['/api/data'] = reply(401);
     await act(async () => {

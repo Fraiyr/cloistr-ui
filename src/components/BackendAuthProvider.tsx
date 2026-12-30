@@ -264,7 +264,15 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // A connection a sign-out or Cancel has overtaken is dropped. Before the
   // exchange effect below, which asks where the signer came from. The shared
   // session is saved by the exchange, not with the connection.
-  useConnectionGuard({ ownsSharedSession: false });
+  //
+  // `account`: after a reload the app may show someone by its own token alone.
+  const signOutHereRef = useRef<() => void>(() => {});
+  useConnectionGuard({
+    ownsSharedSession: false,
+    signerUrl: config.signerUrl,
+    account: token ? user?.pubkey : null,
+    onSignedOutElsewhere: () => signOutHereRef.current(),
+  });
 
   // ==========================================
   // Utilities
@@ -793,7 +801,12 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   );
 
   // A sign-out in another app, or in another tab of this one, while this page is
-  // open. The signer was asked there; here only this page signs out.
+  // open. The signer was asked there; here only this page signs out. The guard
+  // above calls the same when someone else has signed in.
+  signOutHereRef.current = () => {
+    blockSignIn();
+    dropToken();
+  };
   useEffect(() => {
     if (!token) return;
     return onSignedOutElsewhere(
@@ -801,12 +814,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         const held = localStorage.getItem('access_token');
         return held ? tokenSavedAt(held) : null;
       },
-      () => {
-        blockSignIn();
-        dropToken();
-      },
+      () => signOutHereRef.current(),
     );
-  }, [token, blockSignIn, dropToken]);
+  }, [token]);
 
   // ==========================================
   // Initialization

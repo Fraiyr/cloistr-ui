@@ -31,6 +31,8 @@ let page: ReturnType<typeof useNostrAuth>;
 let auth: ReturnType<typeof useBackendAuth>;
 let fetched: string[];
 let cookieChange: EventTarget;
+/** The keys of whoever is signed in to the signer in this browser. */
+let signerKeys: string[] | 'fails' | null;
 
 /** Run something in the other window, with its own copy of the library. */
 async function elsewhere(run: (lib: { session: typeof session; signOut: typeof import('../lib/signOut.js') }) => void) {
@@ -76,11 +78,14 @@ beforeEach(() => {
   delete w.cookieStore;
   session.__resetSignOutWatch();
   fetched = [];
+  signerKeys = null;
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const u = String(url);
     fetched.push(u);
     const res = (b: unknown) => new Response(JSON.stringify(b));
-    if (u.endsWith('/api/v1/session')) return res({ authenticated: false });
+    if (signerKeys === 'fails' && u.startsWith(`${SIGNER}/api/v1/`)) return new Response('', { status: 503 });
+    if (u.endsWith('/api/v1/session')) return res({ authenticated: !!signerKeys });
+    if (u.endsWith('/api/v1/keys')) return res((signerKeys as string[]).map((pubkey, i) => ({ id: `k${i}`, pubkey, name: `key ${i}` })));
     if (u.endsWith('/auth/challenge')) return res({ challenge: 'c', nonce: 'n' });
     if (u.endsWith('/auth/token-info')) return res({ user: { pubkey: Y } });
     if (u.endsWith('/auth/verify')) {
@@ -151,6 +156,32 @@ describe('an open page, SharedAuthProvider', () => {
     expect(session.getSharedSession()?.pubkey).toBe(X);
   });
 
+  it("the person's own other key, which this page did not know: stays, and now knows it", async () => {
+    signerKeys = [Y, X];
+    expect(page.authState.keys.map((k) => k.pubkey)).toEqual([Y]);
+    await signInElsewhere(X);
+    look();
+    await soon(() => expect(page.authState.keys.map((k) => k.pubkey)).toEqual([Y, X]));
+    expect(signedInAs()).toBe(Y);
+    look();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(shows()).toBe('private data');
+    // A sign-out still counts afterwards.
+    await signOutElsewhere();
+    look();
+    await soon(() => expect(shows()).toBe('signed out'));
+  });
+
+  it.each([
+    ['the signer knows only the new one', [X]],
+    ['the signer cannot say', 'fails'],
+  ])('another key, and %s: signs out', async (_what, keys) => {
+    signerKeys = keys as string[] | 'fails';
+    await signInElsewhere(X);
+    look();
+    await soon(() => expect(shows()).toBe('signed out'));
+  });
+
   it('the same person signs in again on the other host: nothing happens here', async () => {
     await signInElsewhere(Y);
     look();
@@ -196,6 +227,48 @@ describe('BackendAuthProvider', () => {
     await soon(() => expect(shows()).toBe('signed out'));
     expect(localStorage.getItem('access_token')).toBeNull();
     expect(logouts()).toBe(1);
+  });
+
+  it('open while someone else signs in on the other host: token gone, and not signed in again', async () => {
+    await signInElsewhere(X);
+    look();
+    await soon(() => expect(shows()).toBe('signed out'));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(shows()).toBe('signed out');
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(session.getSharedSession()?.pubkey).toBe(X);
+  });
+
+  it.each([['open again by its token alone', false], ['closed meanwhile', true]])(
+    'someone else signed in, the page %s: token gone',
+    async (_what, whileClosed) => {
+      root.unmount();
+      here.body.innerHTML = '';
+      session.__resetSignOutWatch();
+      if (whileClosed) await signInElsewhere(X);
+      render(app());
+      if (!whileClosed) {
+        await soon(() => expect(shows()).toBe('private data'));
+        expect(page.authState.isConnected).toBe(false);
+        await signInElsewhere(X);
+        look();
+      }
+      await soon(() => expect(localStorage.getItem('access_token')).toBeNull());
+      await soon(() => expect(shows()).toBe('signed out'));
+    },
+  );
+
+  it("the person's own other key: the mailbox stays open, with and without a connection", async () => {
+    signerKeys = [Y, X];
+    await signInElsewhere(X);
+    look();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(shows()).toBe('private data');
+    root.unmount();
+    here.body.innerHTML = '';
+    render(app());
+    await new Promise((r) => setTimeout(r, 300));
+    expect(localStorage.getItem('access_token')).not.toBeNull();
   });
 
   it('closed while the person signs out on the other host: the saved token is not used', async () => {
