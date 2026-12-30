@@ -25,6 +25,7 @@
  * by SharedAuthProvider (same shape).
  */
 
+import { IdentityBoundary } from './IdentityBoundary.js';
 import {
   createContext,
   useContext,
@@ -181,6 +182,15 @@ export interface BackendAuthProviderProps {
   children: ReactNode;
   /** Backend auth configuration */
   config?: BackendAuthConfig;
+  /**
+   * Start the app's content anew when one person replaces another (an account
+   * switch, or a sign-in as someone else), so nothing of the first person stays
+   * on the page. Default false. Save unfinished work with
+   * `useBeforeIdentityChange` first: this throws the page's state away. Caches
+   * and stores outside React, and anything above this provider, are the app's
+   * to clear (`useIdentityChange`).
+   */
+  remountOnIdentityChange?: boolean;
 }
 
 // ============================================
@@ -198,9 +208,10 @@ interface InnerProviderProps {
   resolveSignerRef: React.MutableRefObject<
     ((identity: KeyIdentity) => Promise<SignerInterface>) | undefined
   >;
+  remountOnIdentityChange?: boolean;
 }
 
-function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderProps) {
+function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentityChange = false }: InnerProviderProps) {
 
   // State
   const [user, setUser] = useState<BackendUser | null>(null);
@@ -1090,7 +1101,10 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         ) : restoreView === 'gate' ? (
           <AuthRestoreGate />
         ) : (
-          children
+          // By the app's own login: what the page shows belongs to its token.
+          <IdentityBoundary person={user?.pubkey ?? null} remount={remountOnIdentityChange}>
+            {children}
+          </IdentityBoundary>
         )}
       </BackendAuthContext.Provider>
     </SharedSessionContext.Provider>
@@ -1143,7 +1157,7 @@ const DEFAULT_CONFIG: Omit<Required<BackendAuthConfig>, 'signerUrl'> = {
  * }
  * ```
  */
-export function BackendAuthProvider({ children, config }: BackendAuthProviderProps) {
+export function BackendAuthProvider({ children, config, remountOnIdentityChange }: BackendAuthProviderProps) {
   const mergedConfig: Required<BackendAuthConfig> = {
     ...DEFAULT_CONFIG,
     ...config,
@@ -1172,6 +1186,7 @@ export function BackendAuthProvider({ children, config }: BackendAuthProviderPro
       <BackendAuthInner
         config={mergedConfig}
         resolveSignerRef={resolveSignerRef}
+        remountOnIdentityChange={remountOnIdentityChange}
       >
         {children}
       </BackendAuthInner>
