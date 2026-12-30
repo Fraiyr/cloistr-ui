@@ -746,12 +746,23 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         headers,
       });
 
+      // Another tab of this app shares the storage. If someone else has signed
+      // in there, this person's request must not go out again as theirs.
+      const me = user?.pubkey;
+      const stopIfSomeoneElse = () => {
+        const owner = localStorage.getItem('user_pubkey');
+        if (me && owner && owner !== me) {
+          throw new Error('Someone else is signed in now, so this was not sent again.');
+        }
+      };
+
       // Handle 401/403 - try refresh and retry. A 403 may be an expired token
       // or a missing permission, and only the retry can tell. A lasting 403 is
       // about the request, so it fails the call and not the session.
       if (refusesSession(response.status)) {
         const forbidden = response.status === 403 ? response.clone() : null;
         const errorData = await response.json().catch(() => ({}));
+        stopIfSomeoneElse();
         const storedToken = localStorage.getItem('access_token');
         const refusedToken = headers.Authorization?.replace(/^Bearer /, '');
 
@@ -778,6 +789,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         } else {
           // Retry with the new token. Read from storage: this closure still has
           // the old one.
+          stopIfSomeoneElse();
           const newToken = localStorage.getItem('access_token');
           response = await fetch(`${config.apiBase}${url}`, {
             ...options,
@@ -802,7 +814,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
       return response.json();
     },
-    [config.apiBase, getAuthHeaders, clearAuth, refreshToken]
+    [config.apiBase, getAuthHeaders, clearAuth, refreshToken, user]
   );
 
   // A sign-out in another app, or in another tab of this one, while this page is
@@ -810,12 +822,20 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // above calls the same when someone else has signed in.
   //
   // Another tab of this app shares the storage and may have signed in anew
-  // since: its token is not this page's to delete.
+  // since: its token is not this page's to delete. Unless it is a renewed token
+  // of someone who is no longer the one signed in to Cloistr: left behind, it
+  // would open their account again on the next visit.
   signOutHereRef.current = () => {
     const stored = localStorage.getItem('access_token');
-    const mine = !stored || stored === tokenRef.current || signedOutAt() > tokenSavedAt(stored);
+    const owner = localStorage.getItem('user_pubkey');
+    const signedIn = getSharedSession()?.pubkey;
+    const ended =
+      !stored ||
+      stored === tokenRef.current ||
+      signedOutAt() > tokenSavedAt(stored) ||
+      (!!owner && !!signedIn && owner !== signedIn);
     blockSignIn();
-    if (mine) dropToken();
+    if (ended) dropToken();
     else clearPage();
   };
   useEffect(() => {

@@ -360,3 +360,52 @@ describe('two tabs of the SAME app: letting go in one must not undo a sign-in ma
     expect(localStorage.getItem('cloistr:bunker:pairing')).not.toBeNull();
   });
 });
+
+describe('letting go for someone else must not leave the first person behind (from cloistr-audit)', () => {
+  const app = () => h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Backend) });
+  beforeEach(async () => {
+    render(app());
+    await soon(() => expect(auth).toBeTruthy());
+    await auth.loginWithExtension();
+    await soon(() => expect(shows()).toBe('private data'));
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  const reopen = async () => {
+    root.unmount();
+    here.body.innerHTML = '';
+    auth = undefined as never;
+    render(app());
+    let seen = false;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      if (shows() === 'private data') seen = true;
+    }
+    return seen;
+  };
+  it('control: own token, X signs in on another app: token gone, reopening shows nothing', async () => {
+    await signInElsewhere(X);
+    look();
+    await soon(() => expect(shows()).toBe('signed out'));
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(await reopen()).toBe(false);
+  });
+  it('the same after a second tab renewed the token of the first person', async () => {
+    const old = JSON.parse(localStorage.getItem('token_signed_in')!);
+    localStorage.setItem('token_signed_in', JSON.stringify({ mark: 'RENEWED-TOKEN-OF-Y-99'.slice(-16), at: old.at }));
+    localStorage.setItem('access_token', 'RENEWED-TOKEN-OF-Y-99');
+    await signInElsewhere(X);
+    look();
+    await soon(() => expect(shows()).toBe('signed out'));
+    expect.soft(localStorage.getItem('access_token')).toBeNull();
+    expect(await reopen()).toBe(false);
+  });
+  it('signed out elsewhere after a second tab renewed it: token gone', async () => {
+    const old = JSON.parse(localStorage.getItem('token_signed_in')!);
+    localStorage.setItem('token_signed_in', JSON.stringify({ mark: 'RENEWED-TOKEN-OF-Y-99'.slice(-16), at: old.at }));
+    localStorage.setItem('access_token', 'RENEWED-TOKEN-OF-Y-99');
+    await signOutElsewhere();
+    look();
+    await soon(() => expect(shows()).toBe('signed out'));
+    expect(localStorage.getItem('access_token')).toBeNull();
+  });
+});

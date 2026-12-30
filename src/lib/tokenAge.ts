@@ -1,3 +1,5 @@
+import { signedOutAt } from './session.js';
+
 /** When this browser signed in to the app token it holds (BackendAuthProvider). */
 const KEY = 'token_signed_in';
 /** Enough to tell tokens apart without keeping a second copy. */
@@ -12,7 +14,11 @@ function read(): { mark: string; at: number } | null {
   }
 }
 
-export function noteTokenSaved(token: string, at = Date.now()): void {
+/**
+ * A new sign-in is later than any sign-out before it, also one stamped by a
+ * page whose clock ran ahead: that must not end it.
+ */
+export function noteTokenSaved(token: string, at = Math.max(Date.now(), signedOutAt() + 1)): void {
   try {
     localStorage.setItem(KEY, JSON.stringify({ mark: mark(token), at }));
   } catch {

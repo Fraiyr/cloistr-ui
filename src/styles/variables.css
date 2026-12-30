@@ -24,6 +24,9 @@
      5.22:1 on --cloistr-bg (#0f0f0f). Light-mode overrides below reset it
      to --cloistr-primary, which already clears 5.70:1 on white. */
   --cloistr-primary-text: #966bf5;
+  /* The same where the background may be --cloistr-bg-hover (a selected or
+     hovered row): --cloistr-primary-text is only 4.12:1 there in dark mode. */
+  --cloistr-primary-text-strong: #a78bfa;
 
   /* Semantic colors */
   --cloistr-success: #10b981;
@@ -34,11 +37,13 @@
      light backgrounds they fail AA (#10b981 on #f5f5f5 is 2.33:1). These
      reach 4.5:1 on --cloistr-bg and --cloistr-bg-elevated in both themes,
      pinned by statusTextContrast.test.ts. Dark: success and warning keep the
-     base value (6.86:1, 8.10:1 on #1a1a1a); error lightens, since #ef4444
-     is only 4.62:1 there. Light-mode overrides below darken all three. */
+     base value (6.86:1, 8.10:1 on #1a1a1a); error and info lighten, since
+     #ef4444 is only 4.62:1 there and #3b82f6 4.73:1. Info also reaches 4.5:1
+     on a 20% tint of --cloistr-info. Light-mode overrides below darken all. */
   --cloistr-success-text: #10b981;
   --cloistr-warning-text: #f59e0b;
   --cloistr-error-text: #f87171;
+  --cloistr-info-text: #60a5fa;
 
   /* Neutral colors */
   --cloistr-bg: #0f0f0f;
@@ -111,9 +116,11 @@
 :root[data-theme="light"],
 :root.cloistr-light {
   --cloistr-primary-text: #7c3aed;
+  --cloistr-primary-text-strong: #6d28d9;
   --cloistr-success-text: #047857;
   --cloistr-warning-text: #92400e;
   --cloistr-error-text: #b91c1c;
+  --cloistr-info-text: #1d4ed8;
   --cloistr-bg: #ffffff;
   --cloistr-bg-elevated: #f5f5f5;
   --cloistr-bg-hover: #e5e5e5;
@@ -129,9 +136,11 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]):not([data-theme="light"]):not(.cloistr-light) {
     --cloistr-primary-text: #7c3aed;
+    --cloistr-primary-text-strong: #6d28d9;
     --cloistr-success-text: #047857;
     --cloistr-warning-text: #92400e;
     --cloistr-error-text: #b91c1c;
+    --cloistr-info-text: #1d4ed8;
     --cloistr-bg: #ffffff;
     --cloistr-bg-elevated: #f5f5f5;
     --cloistr-bg-hover: #e5e5e5;
