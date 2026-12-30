@@ -201,27 +201,44 @@ describe('user menu', () => {
     expect(init!.signal?.aborted ?? false).toBe(false);
   });
 
-  it('closing the page while waiting still signs out of the app', async () => {
+  it('signs out of the app at once, before the signer answers', async () => {
     logoutReply = hang;
-    const onLogout = vi.fn();
+    document.cookie = 'cloistr_auth_method=nip46; domain=.cloistr.xyz; path=/; secure';
+    document.cookie = `cloistr_auth_pubkey=${PK}; domain=.cloistr.xyz; path=/; secure`;
+    let cookiesThen = '';
+    const onLogout = vi.fn(() => { cookiesThen = document.cookie; });
     await render(h(UserMenu, { pubkey: PK, onLogout }));
-    await clickSignOut();
-    expect(onLogout).not.toHaveBeenCalled();
-    window.dispatchEvent(new Event('pagehide'));
+    await clickSignOut(); // no time passes
     expect(onLogout).toHaveBeenCalledTimes(1);
+    expect(count(LOGOUT), 'the signer was asked').toBe(1);
+    // An app that changes page in its sign-out: the next page must find this.
+    expect(cookiesThen).toContain('cloistr_signed_out=1');
+    expect(cookiesThen).not.toContain('cloistr_auth_pubkey');
     await advance(5_000);
     expect(onLogout).toHaveBeenCalledTimes(1);
+    expect(notice()).not.toBeNull();
+  });
+
+  it("an app's sign-out that throws does not stop the rest", async () => {
+    logoutReply = reply(502);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await render(h(UserMenu, { pubkey: PK, onLogout: () => { throw new Error('app bug'); } }));
+    await clickSignOut();
+    await advance(0);
+    expect(marker()).toBe(true);
+    expect(notice()).not.toBeNull();
   });
 
   it('a second click while waiting does nothing', async () => {
     logoutReply = hang;
-    await render(h(UserMenu));
+    const onLogout = vi.fn(); // an app whose menu is still there
+    await render(h(UserMenu, { pubkey: PK, onLogout }));
     const item = await clickSignOut();
     await act(async () => item.click());
     expect(container.querySelector<HTMLButtonElement>('.cloistr-user-menu-trigger')!.disabled).toBe(true);
     await advance(5_000);
     expect(count(LOGOUT)).toBe(1);
-    expect(m.auth.disconnect).toHaveBeenCalledTimes(1);
+    expect(onLogout).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -263,6 +280,30 @@ describe('the notice', () => {
     expect(notice()).toBeNull();
     await load(h(SharedAuthProvider, null, 'app'));
     expect(notice()).toBeNull();
+  });
+});
+
+describe('the page changes before the signer has answered', () => {
+  const leaveWhileWaiting = async (then: Reply) => {
+    logoutReply = hang;
+    await render(h(UserMenu));
+    await clickSignOut();
+    logoutReply = then;
+    await load(h(SharedAuthProvider, null, 'app'));
+  };
+
+  it('the next page stays signed out, and says so if the signer still does not confirm', async () => {
+    await leaveWhileWaiting(reply(502));
+    expect(m.startNostrConnect).not.toHaveBeenCalled();
+    expect(notice()?.textContent).toMatch(/did not confirm/);
+    await load(h(SharedAuthProvider, null, 'app'));
+    expect(notice(), 'until it is dismissed').not.toBeNull();
+  });
+
+  it('the next page says nothing when the signer confirms there', async () => {
+    await leaveWhileWaiting(reply(200));
+    expect(notice()).toBeNull();
+    expect(marker()).toBe(false);
   });
 });
 

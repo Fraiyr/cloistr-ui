@@ -42,7 +42,7 @@ import {
   signInSavedSince,
 } from './session.js';
 import { bindConnection } from './connectionOrigin.js';
-import { onSignOut, resumeSignOutNotice, retrySignOut, signOutCount } from './signOut.js';
+import { onSignOut, resumeSignOut, signOutCount } from './signOut.js';
 
 /**
  * The signer refuses a nostrconnect session with this code when the user's key
@@ -119,8 +119,7 @@ export function useKeySwitcherBootstrap(
 
   // A sign-out the signer never confirmed: ask again on every page load.
   useEffect(() => {
-    resumeSignOutNotice();
-    void retrySignOut(signerUrl);
+    void resumeSignOut(signerUrl);
   }, [signerUrl]);
 
   // A restore still connecting when the user signs out is cancelled, so it
