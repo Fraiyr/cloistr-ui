@@ -14,6 +14,7 @@ vi.mock('../lib/runtimeConfig.js', () => ({
   getCookieDomain: () => null,
   getBaseDomain: () => 'cloistr.xyz',
   getServiceUrlOverrides: () => ({}),
+  isServiceDisabled: () => false,
 }));
 
 let container: HTMLDivElement;

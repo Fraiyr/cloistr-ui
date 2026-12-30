@@ -26,8 +26,15 @@ export {
   getActivePubkeyCookie,
   setActivePubkeyCookie,
   isSignedOut,
+  signedOutAt,
+  watchForSignOut,
+  beginSignIn,
+  beginRestore,
+  checkSharedSave,
 } from './session.js';
-export type { SharedSession, SessionTTL } from './session.js';
+export type { SharedSession, SessionTTL, SignInAttempt, RestoreToken, SaveOrigin, SaveVerdict } from './session.js';
+export { claimConnection } from './connectionOrigin.js';
+export type { ConnectionClaim } from './connectionOrigin.js';
 export { endSignerSession, signerSessionReplaced } from './signOut.js';
 // Note: AuthMethod type is exported from './auth' (via collab-common)
 
@@ -49,6 +56,7 @@ export {
   classifySignerError,
   isRetryableSignerError,
   withSignerRetry,
+  SignedOutError,
   retryDelay,
   signerFailureMessage,
   RETRYABLE_CODES,

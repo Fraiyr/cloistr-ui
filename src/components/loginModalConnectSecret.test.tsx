@@ -295,7 +295,7 @@ describe('when connecting fails', () => {
 });
 
 describe('Cancel while a sign-in is still starting', () => {
-  it('a Try again cancelled before its connect starts does not reopen "Connecting", and its session is cancelled', async () => {
+  it('a Try again cancelled before its connect starts does not reopen "Connecting" or connect', async () => {
     await signInWithPassword();
     await act(async () => attempts[0].fail('Connection timed out'));
     await flush();
@@ -318,8 +318,7 @@ describe('Cancel while a sign-in is still starting', () => {
     await flush();
     expect(modal().querySelector('h2')!.textContent, 'still on the first screen').toBe('Sign in or create an account');
     expect(modal().textContent).not.toContain('Connecting your identity');
-    expect(attempts).toHaveLength(2);
-    expect(attempts[1].cancelled, 'the late session is cancelled').toBe(true);
+    expect(attempts, 'no connect is started for it').toHaveLength(1);
     expect(onClose).not.toHaveBeenCalled();
   });
 });
@@ -356,7 +355,7 @@ describe('closing', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('the X button during a Try again still checking the password: its late connect is cancelled', async () => {
+  it('the X button during a Try again still checking the password: it never connects', async () => {
     await signInWithPassword();
     await act(async () => attempts[0].fail('Connection timed out'));
     await flush();
@@ -374,8 +373,7 @@ describe('closing', () => {
     await act(async () => release());
     await flush();
     await flush();
-    expect(attempts).toHaveLength(2);
-    expect(attempts[1].cancelled, 'the late session is cancelled').toBe(true);
+    expect(attempts, 'no connect is started for it').toHaveLength(1);
     expect(modal().textContent).not.toContain('Connecting your identity');
     expect(onClose).toHaveBeenCalledTimes(1);
   });

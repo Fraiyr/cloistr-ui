@@ -1,6 +1,6 @@
 import type { Service } from './service-data.js';
 import { defaultServices } from './service-data.js';
-import { getBaseDomain, getServiceUrlOverrides } from './runtimeConfig.js';
+import { getBaseDomain, getServiceUrlOverrides, isServiceDisabled } from './runtimeConfig.js';
 
 export const cloistrServices: Service[] = defaultServices;
 
@@ -71,9 +71,9 @@ export function createServicesForDomain(
  */
 export function resolveServices(baseDomain: string = getBaseDomain()): Service[] {
   const overrides = getServiceUrlOverrides();
-  return createServicesForDomain(baseDomain).map(s =>
-    overrides[s.id] ? { ...s, url: overrides[s.id] } : s,
-  );
+  return createServicesForDomain(baseDomain)
+    .filter(s => !isServiceDisabled(s.id))
+    .map(s => (overrides[s.id] ? { ...s, url: overrides[s.id] } : s));
 }
 
 /** URL of one service on this page's site (see resolveServices). */

@@ -35,6 +35,7 @@
  */
 
 import { SIGNER_SESSION_ENDED } from './signerReauth.js';
+import { watchForSignOut } from './session.js';
 
 /** What a caller should do about a failed signing attempt. */
 export type SignerFailureKind = 'retryable' | 'needs-user' | 'terminal';
@@ -83,6 +84,18 @@ export function classifySignerError(err: unknown): SignerFailureKind {
 /** True when another automatic attempt is worth making. */
 export function isRetryableSignerError(err: unknown): boolean {
   return classifySignerError(err) === 'retryable';
+}
+
+/**
+ * The person signed out while withSignerRetry was running. Terminal: whatever
+ * the attempt produced must not be used to restore the session.
+ */
+export class SignedOutError extends Error {
+  readonly code = 'SIGNED_OUT';
+  constructor() {
+    super('Signed out while connecting to the signer');
+    this.name = 'SignedOutError';
+  }
 }
 
 export interface SignerRetryOptions {
@@ -142,11 +155,20 @@ export async function withSignerRetry<T>(
   } = options;
 
   let lastError: unknown;
+  // A sign-out while this runs, in this tab or another, ends it: a reconnect
+  // that finishes afterwards must not bring the session back.
+  const stillSignedIn = watchForSignOut();
+  const stopIfSignedOut = () => {
+    if (!stillSignedIn()) throw new SignedOutError();
+  };
 
   for (let attempt = 1; attempt <= Math.max(1, attempts); attempt++) {
     try {
-      return await fn();
+      const result = await fn();
+      stopIfSignedOut();
+      return result;
     } catch (err) {
+      if (err instanceof SignedOutError) throw err;
       lastError = err;
 
       // A refusal or an unanswered approval must not be retried behind the
@@ -157,6 +179,7 @@ export async function withSignerRetry<T>(
       const delay = retryDelay(attempt, baseDelayMs, maxDelayMs, random);
       onRetry?.(attempt, delay, err);
       await sleep(delay);
+      stopIfSignedOut();
     }
   }
 

@@ -55,8 +55,14 @@ import {
   renewSession,
   hasSharedSession,
   isSignedOut,
+  beginSignIn,
+  beginRestore,
+  checkSharedSave,
+  endsConnection,
 } from '../lib/session.js';
-import type { SharedSession } from '../lib/session.js';
+import type { SharedSession, SaveOrigin } from '../lib/session.js';
+import { claimConnection, originOfConnection } from '../lib/connectionOrigin.js';
+import { useConnectionGuard } from '../lib/useConnectionGuard.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
 import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked } from '../lib/signOut.js';
 import {
@@ -247,6 +253,11 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   useEffect(() => {
     resolveSignerRef.current = resolveSigner;
   }, [resolveSignerRef, resolveSigner]);
+
+  // A connection a sign-out or Cancel has overtaken is dropped. Before the
+  // exchange effect below, which asks where the signer came from. The shared
+  // session is saved by the exchange, not with the connection.
+  useConnectionGuard({ ownsSharedSession: false });
 
   // ==========================================
   // Utilities
@@ -514,9 +525,21 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // ==========================================
 
   const performBackendAuth = useCallback(
-    async (signer: SignerInterface) => {
+    // `origin`: where the shared-session save comes from (lib/session.ts).
+    async (signer: SignerInterface, origin: SaveOrigin) => {
       const signOuts = signOutCountRef.current;
       const pubkey = await signer.getPublicKey();
+      // Signed out (here or in another tab), cancelled, or replaced by another
+      // sign-in since this one began: sign in to nothing.
+      const stopIfOvertaken = (as: string) => {
+        if (
+          signOutCountRef.current === signOuts &&
+          !endsConnection(checkSharedSave({ method: 'nip07', pubkey: as }, origin))
+        ) return;
+        if (ssoSignerRef.current === signer) void disconnectRef.current();
+        throw new Error('Signed out before sign-in finished');
+      };
+      stopIfOvertaken(pubkey);
 
       // Get challenge from backend
       const challengeResponse = await fetch(`${config.apiBase}${config.challengeEndpoint}`);
@@ -561,9 +584,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
       const authResult = await verifyResponse.json();
 
-      if (signOutCountRef.current !== signOuts) {
-        throw new Error('Signed out before sign-in finished');
-      }
+      stopIfOvertaken(authResult.user.pubkey);
 
       // Store auth data
       localStorage.setItem('access_token', authResult.access_token);
@@ -573,15 +594,22 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       showSession(authResult.access_token, authResult.expires_at, authResult.user);
 
       // Save to shared session for SSO
-      saveSharedSession({
-        method: 'nip07',
-        pubkey: authResult.user.pubkey,
-      });
+      saveSharedSession(
+        {
+          method: 'nip07',
+          pubkey: authResult.user.pubkey,
+        },
+        origin,
+      );
     },
     [config.apiBase, config.challengeEndpoint, config.verifyEndpoint, showSession]
   );
 
   const loginWithExtension = useCallback(async () => {
+    // Its saves carry this attempt (lib/session.ts beginSignIn), and so does
+    // the connection connectNip07Ctx makes.
+    const attempt = beginSignIn();
+    const claim = claimConnection(attempt, { method: 'nip07' });
     setLoading(true);
     setAuthError(null);
 
@@ -591,9 +619,12 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       // Then perform the backend JWT exchange directly with a fresh extension signer.
       await connectNip07Ctx();
       const signer = await connectNip07();
-      await performBackendAuth(signer);
+      await performBackendAuth(signer, { signIn: attempt });
       signedInWithoutSignerSession(config.signerUrl);
+      attempt.done();
     } catch (error) {
+      claim.release();
+      attempt.abandon();
       const message = error instanceof Error ? error.message : 'Login failed';
       setAuthError(message);
       throw error;
@@ -604,21 +635,31 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
   const loginWithBunker = useCallback(
     async (bunkerUrl: string) => {
+      const attempt = beginSignIn();
       setLoading(true);
       setAuthError(null);
 
       try {
         const signer = await connectNip46({ bunkerUrl });
-        await performBackendAuth(signer);
+        // The key from the signer itself: `user` in this callback is from the
+        // render that created it, null on a first sign-in, which saved an
+        // empty pubkey and so no shared session at all.
+        const pubkey = await signer.getPublicKey();
+        await performBackendAuth(signer, { signIn: attempt });
         signedInWithoutSignerSession(config.signerUrl);
 
         // Save bunker URL to shared session
-        saveSharedSession({
-          method: 'nip46',
-          pubkey: user?.pubkey || '',
-          bunkerUrl,
-        });
+        saveSharedSession(
+          {
+            method: 'nip46',
+            pubkey,
+            bunkerUrl,
+          },
+          { signIn: attempt },
+        );
+        attempt.done();
       } catch (error) {
+        attempt.abandon();
         const message = error instanceof Error ? error.message : 'Bunker login failed';
         setAuthError(message);
         throw error;
@@ -626,7 +667,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         setLoading(false);
       }
     },
-    [config.signerUrl, performBackendAuth, user?.pubkey]
+    [config.signerUrl, performBackendAuth]
   );
 
   /**
@@ -867,7 +908,10 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     if (exchangeBusyRef.current === signOuts) return;
     exchangedSignerRef.current = ssoSigner;
     exchangeBusyRef.current = signOuts;
-    performBackendAuth(ssoSigner).catch(() => {
+    // The restore or sign-in that made this connection, from its beginning. One
+    // from anywhere else (a key switch) counts as a restore beginning now.
+    const origin = originOfConnection(ssoSigner) ?? { restore: beginRestore() };
+    performBackendAuth(ssoSigner, origin).catch(() => {
       // Allow a retry on a later change (e.g. manual re-attempt), but not with
       // a signer the user has signed out of.
       if (signOutCountRef.current === signOuts) exchangedSignerRef.current = null;

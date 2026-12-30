@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.58.1
+
+- Fix: a restore that began before a sign-out can no longer bring that person back, in the shared session or on the page (found in Space). Every save now says where it comes from, and nothing is ever written and then undone.
+  - `saveSharedSession(session, origin?)` returns whether it wrote. `{ restore: beginRestore() }`: refused if anyone signed out since `beginRestore()` was called, in this tab or another, or if the cookies no longer hold what it read then. `{ signIn: beginSignIn() }`: refused only if that sign-in was given up (`abandon()`) or someone signed out after it began.
+  - **An app with its own sign-in screen must pass its sign-in.** A save with no origin counts as a restore that began when the page loaded, so signing out and in again on the same page is not saved for other apps. If the app saves the session itself, pass `{ signIn: attempt }` to `saveSharedSession` or `syncToSharedSession`. If it connects through `useNostrAuth()` inside `SharedAuthProvider`, call `claimConnection(attempt, { method })` before connecting. The Sign In dialog and `BackendAuthProvider` do this themselves.
+  - `SharedAuthProvider` and `BackendAuthProvider` also let go of a connection that was overtaken: by a sign-out, by a sign-in as someone else, or by Cancel before the approval arrived. The page goes back to the connection it had, or to signed out.
+  - The page-load restore no longer goes through `connectViaNostrConnect`, so `authState.isConnecting` stays false while it runs. `isResolving` is true instead, now also during `retrySignerConnect()`. A retry the signer accepts but never answers gives up after 30 s and sets `signerUnreachable`.
+  - The shared session merely disappearing is not a sign-out: an app may clear it when it finds no signer session. Nothing is written back, and other pages stay signed in.
+  - Disconnecting clears the shared session only if it is still the one this page wrote.
+  - A sign-out is stamped in the new `signed_out_at` cookie, written by every sign-out and never cleared. A stamp more than 60 s ahead of this clock, or not a positive number, is ignored, so a forged one cannot lock the browser out.
+  - `withSignerRetry()` rejects with the new `SignedOutError` (code `SIGNED_OUT`, terminal) when a sign-out happens while it runs, and makes no further attempt. New `watchForSignOut()` gives an app the same check for its own state.
+  - New `signedOutAt()`: when someone last signed out in this browser. **An app that keeps its own saved login must drop it on opening if a sign-out came after it was saved**; otherwise opening the app undoes a sign-out made elsewhere.
+- Fix: signing in to a second account while the first was connected on the page saves the second one for other apps.
+- Fix: a refused browser-extension prompt no longer closes the Sign In dialog as if it had worked. The reason is shown.
+- Fix: Cancel or closing the dialog during a passkey, Lightning or password sign-in stops it there; a late answer no longer reopens it.
+- Fix: `BackendAuthProvider.loginWithBunker` saves the signer's own key. It saved the user from an older render, empty on a first sign-in, so no shared session was written and other apps were not signed in.
+
+## 0.58.0
+
+- Feature: an install with no Space sets `services: { space: '' }` in its runtime config. The app menu then has no Space tile, and the shared bell's link to Space's notifications is not drawn; an app's own `NotificationProvider` still draws its bell. An empty value (or only spaces) hides any service's tile the same way. Unset keeps the default. Before, an empty value was ignored and the tile and bell pointed at `space.<base domain>`.
+- Feature: `isServiceDisabled(id)` in the runtime-config helpers.
+
 ## 0.57.1
 
 - Fix: the account menu keeps the user's address after a reload instead of showing the raw key (reported from Tasks: "cbba4bcf...5c"). The last address the domain confirmed for a key is remembered in the browser (`localStorage`, per key) and shown from the first paint. When the lookup after a reload finds nothing, the remembered address is checked again on its own: it stays while its domain can't be reached, and is dropped once the domain answers and no longer maps it to that key. Signing out from the account menu forgets that key's remembered address, so a shared computer keeps no list of who signed in.

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useThemeOptional, type ThemeMode } from './ThemeProvider.js';
 import { anchorBelow } from '../lib/overlayAnchor.js';
-import { getServiceUrlOverrides, getBaseDomain } from '../lib/runtimeConfig.js';
+import { getServiceUrlOverrides, getBaseDomain, isServiceDisabled } from '../lib/runtimeConfig.js';
 import { createServicesForDomain } from '../lib/services.js';
 import { defaultServices } from '../lib/service-data.js';
 import type { Service } from '../lib/service-data.js';
@@ -134,7 +134,10 @@ export function ServiceMenu({
   const overrides = getServiceUrlOverrides();
   // On cloistr.xyz createServicesForDomain returns the catalog URLs unchanged.
   const baseServices = servicesProp || createServicesForDomain(baseDomain);
-  const services = baseServices.map(s => overrides[s.id] ? { ...s, url: overrides[s.id] } : s);
+  // An install that turned a service off (empty config value) shows no tile for it.
+  const services = baseServices
+    .filter(s => !isServiceDisabled(s.id))
+    .map(s => (overrides[s.id] ? { ...s, url: overrides[s.id] } : s));
   const [isOpen, setIsOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<{ top: number; right: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);

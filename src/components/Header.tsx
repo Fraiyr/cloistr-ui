@@ -4,7 +4,7 @@ import { ServiceMenu } from './ServiceMenu.js';
 import { NotificationBell } from './NotificationBell.js';
 import { UserMenu } from './UserMenu.js';
 import { LoginModal } from './LoginModal.js';
-import { getSignerUrl } from '../lib/runtimeConfig.js';
+import { getSignerUrl, isServiceDisabled } from '../lib/runtimeConfig.js';
 import { resolveServiceUrl } from '../lib/services.js';
 
 /** Cloistr wordmark logo, inlined as a data URI so consumers need no asset pipeline. */
@@ -103,9 +103,10 @@ export function Header({
   const externalAuth = auth !== undefined;
   const isAuthed = externalAuth ? auth.authenticated : authState.isConnected;
 
-  const notificationFallback = {
-    href: `${resolveServiceUrl('space').replace(/\/+$/, '')}${SPACE_NOTIFICATIONS_PATH}`,
-  };
+  // No Space on this install (services.space is ''): no bell leading to it.
+  const notificationFallback = isServiceDisabled('space')
+    ? undefined
+    : { href: `${resolveServiceUrl('space').replace(/\/+$/, '')}${SPACE_NOTIFICATIONS_PATH}` };
 
   const defaultLogo = (
     <img

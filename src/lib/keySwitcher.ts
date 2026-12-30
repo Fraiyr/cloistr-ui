@@ -35,7 +35,13 @@ import {
   setActivePubkeyCookie,
   isCloistrDomain,
   isSignedOut,
+  beginRestore,
+  checkSharedSave,
+  endsConnection,
+  getSharedSession,
+  signInSavedSince,
 } from './session.js';
+import { bindConnection } from './connectionOrigin.js';
 import { onSignOut, resumeSignOutNotice, retrySignOut, signOutCount } from './signOut.js';
 
 /**
@@ -108,10 +114,8 @@ export function useKeySwitcherBootstrap(
   const requestReauthRef = useRef(options.requestReauth);
   requestReauthRef.current = options.requestReauth;
 
-  const { connectViaNostrConnect, setKeys, registerKey, setActiveKey, authState, disconnect } =
+  const { connectViaNostrConnect, setKeys, registerKey, setActiveKey, authState } =
     useNostrAuth();
-  const disconnectRef = useRef(disconnect);
-  disconnectRef.current = disconnect;
 
   // A sign-out the signer never confirmed: ask again on every page load.
   useEffect(() => {
@@ -169,7 +173,7 @@ export function useKeySwitcherBootstrap(
   // --- mintSignerForKey ---
 
   const rawMintSignerForKey = useCallback(
-    async (keyId: string, _pubkey: string, detached = false): Promise<SignerInterface> => {
+    async (keyId: string, _pubkey: string, detached = false, restoring = false): Promise<SignerInterface> => {
       return new Promise<SignerInterface>((resolve, reject) => {
         let ncSessionRef: NostrConnectSession | null = null;
         // connectViaNostrConnect settles AFTER `approved` (it fetches the
@@ -182,7 +186,7 @@ export function useKeySwitcherBootstrap(
 
         const onUri = async (uri: string, ncSession: NostrConnectSession) => {
           ncSessionRef = ncSession;
-          if (!detached) restoringRef.current = ncSession;
+          if (restoring) restoringRef.current = ncSession;
           try {
             // WAIT UNTIL WE ARE LISTENING BEFORE ASKING THE SIGNER TO APPROVE.
             //
@@ -273,6 +277,10 @@ export function useKeySwitcherBootstrap(
         // app out, and the next attempt then raised the full-screen "signing
         // you in" gate and UNMOUNTED THE APP, losing whatever was open.
         // Measured live 2026-10-12 after a real signer restart.
+        //
+        // The page-load restore is detached too: it may finish after a sign-out
+        // or a newer sign-in, and must be checked BEFORE the app is connected
+        // through it. Its failure must not clear a newer sign-in's signer.
         const start = detached
           ? async (_params: undefined, cb: typeof onUri) => {
               const session = startNostrConnect();
@@ -305,8 +313,10 @@ export function useKeySwitcherBootstrap(
   );
 
   const mintSignerForKey = useCallback(
-    async (keyId: string, pubkey: string): Promise<SignerInterface> => {
-      const signer = await rawMintSignerForKey(keyId, pubkey);
+    async (keyId: string, pubkey: string, restoring = false): Promise<SignerInterface> => {
+      const signer = await rawMintSignerForKey(keyId, pubkey, restoring, restoring);
+      // Proves the connection answers, as connectViaNostrConnect does.
+      if (restoring) await signer.getPublicKey();
       if (!requestReauthRef.current) return signer;
       return wrapForKey(signer, keyId, pubkey);
     },
@@ -364,6 +374,8 @@ export function useKeySwitcherBootstrap(
     // be alive, and restoring it would sign them straight back in.
     if (isSignedOut()) return false;
     const signOutsBefore = signOutCount();
+    // What this restore saw as it began; it goes with the connection it makes.
+    const restore = beginRestore();
 
     // Session first: a signed-out page must never request /api/v1/keys (401).
     const listed = await fetchSignerKeysIfSignedIn(signerUrl);
@@ -377,7 +389,6 @@ export function useKeySwitcherBootstrap(
       method: 'nip46' as const,
       name: k.name,
     }));
-    setKeys(allIdentities);
 
     const cookieActive = getActivePubkeyCookie();
     // Prefer the key the user explicitly set as primary; fall back to the
@@ -397,16 +408,29 @@ export function useKeySwitcherBootstrap(
     );
     const keyId = activeSignerKey?.id ?? activeIdentity.pubkey.slice(0, 16);
 
+    // Signed out, or signed in as someone else, since this began? Another key
+    // of the same account is neither: the tabs agree on the active key below.
+    const superseded = (): boolean => {
+      if (signOutCount() !== signOutsBefore || isSignedOut()) return true;
+      const verdict = checkSharedSave({ method: 'nip46', pubkey: activeIdentity.pubkey }, { restore });
+      if (!endsConnection(verdict)) return false;
+      const now = getSharedSession()?.pubkey;
+      return verdict !== 'moved' || signInSavedSince(restore) || !allIdentities.some((i) => i.pubkey === now);
+    };
+
     try {
-      const signer = await mintSignerForKey(keyId, activeIdentity.pubkey);
-      if (signOutCount() !== signOutsBefore || isSignedOut()) {
-        void disconnectRef.current();
+      const signer = await mintSignerForKey(keyId, activeIdentity.pubkey, true);
+      if (superseded()) {
+        void Promise.resolve(signer.disconnect?.()).catch(() => {});
         return false;
       }
+      bindConnection(signer, { restore });
+      setKeys(allIdentities);
       registerKey(activeIdentity, signer, { activate: true });
       return true;
     } catch (err) {
-      if (signOutCount() !== signOutsBefore) return false;
+      if (superseded()) return false;
+      setKeys(allIdentities);
       if (isKeyLockedError(err)) throw err;
       const e = new Error('CONNECTION_FAILED: mint signer failed');
       (e as any).code = 'CONNECTION_FAILED';

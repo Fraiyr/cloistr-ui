@@ -52,6 +52,10 @@ vi.mock('../auth/index.js', () => ({
 
 // Fresh browser: NO shared session
 vi.mock('../lib/session.js', () => ({
+  beginSignIn: () => ({ done() {}, abandon() {} }),
+  noteSignIn: () => {},
+  noteSignOut: () => {},
+  watchForSignOut: () => () => true,
   isSignedOut: () => false,
   clearSignedOut: () => {},
   getSharedSession: () => null,

@@ -14,7 +14,7 @@
  */
 
 import { getSignerUrl } from '../lib/runtimeConfig.js';
-import { withSignerRetry } from '../lib/signerRetry.js';
+import { withSignerRetry, SignedOutError } from '../lib/signerRetry.js';
 import { useEffect, useCallback, useRef, createContext, useContext, useMemo, ReactNode, useState} from 'react';
 import {
   AuthProvider,
@@ -25,8 +25,6 @@ import {
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
   getSharedSession,
-  saveSharedSession,
-  clearSharedSession,
   hasSharedSession,
   isSignedOut,
   isCloistrDomain,
@@ -42,6 +40,8 @@ import { SignerReauthPrompt } from './SignerReauthPrompt.js';
 import { activeBunkerUrl, connectWithLockedKeyRecovery, probeSignerApi, shouldAdoptForReauth } from '../lib/signerReauth.js';
 import { unsealSession } from '../lib/staySignedIn.js';
 import { useSessionKeepAlive } from '../lib/useSessionKeepAlive.js';
+import { useConnectionGuard } from '../lib/useConnectionGuard.js';
+import { bindConnection, originOfConnection } from '../lib/connectionOrigin.js';
 
 /**
  * Backstop for a genuinely hung SSO restore.
@@ -277,7 +277,6 @@ function SessionSyncInner({
   const { authState, signer, registerKey } = useNostrAuth();
   const { isAuthenticated } = useAuthHelpers();
   const autoConnectAttempted = useRef(false);
-  const prevConnectedRef = useRef(authState.isConnected);
   const prevIsConnectingRef = useRef(authState.isConnecting);
 
   // Re-sign-in for a signer session that has really ended (see
@@ -365,43 +364,19 @@ function SessionSyncInner({
     let live = true;
     void adoptRef.current(signer!, pubkey).then((wrapped) => {
       // Only if the session is still the one we looked up.
-      if (live && wrapped) registerKeyRef.current({ pubkey, method: 'nip46' }, wrapped, { activate: true });
+      if (!live || !wrapped) return;
+      const origin = originOfConnection(signer);
+      if (origin) bindConnection(wrapped, origin, true);
+      registerKeyRef.current({ pubkey, method: 'nip46' }, wrapped, { activate: true });
     });
     return () => {
       live = false;
     };
   }, [signer, authState.isConnected, authState.method, authState.pubkey, authState.keys]);
 
-  /**
-   * Sync successful auth to shared session cookies on connect transition
-   */
-  useEffect(() => {
-    if (authState.isConnected && !prevConnectedRef.current && authState.pubkey && authState.method) {
-      let bunkerUrl: string | undefined;
-      if (authState.method === 'nip46') {
-        try {
-          bunkerUrl = localStorage.getItem('cloistr:auth:bunkerUrl') || undefined;
-        } catch {
-          // localStorage not available
-        }
-      }
-      saveSharedSession({
-        method: authState.method,
-        pubkey: authState.pubkey,
-        bunkerUrl,
-      });
-    }
-    prevConnectedRef.current = authState.isConnected;
-  }, [authState.isConnected, authState.pubkey, authState.method]);
-
-  /**
-   * Clear shared session on disconnect
-   */
-  useEffect(() => {
-    if (!authState.isConnected && prevConnectedRef.current) {
-      clearSharedSession();
-    }
-  }, [authState.isConnected]);
+  // Saves the shared session with each new connection, refuses one that a
+  // sign-out or Cancel has overtaken, and clears it on disconnect.
+  useConnectionGuard({ ownsSharedSession: true });
 
   /**
    * SSO bootstrap: resolve the shared `.cloistr.xyz` signer session on load.
@@ -446,16 +421,49 @@ function SessionSyncInner({
     autoConnect !== false && isCloistrDomain() && !hasSharedSession() && !isSignedOut(),
   );
 
+  // A restore given up because the person signed out, or signed in another way
+  // meanwhile, says nothing about reaching their signer.
+  const connectedRef = useRef(authState.isConnected);
+  connectedRef.current = authState.isConnected;
+
+  const [retrying, setRetrying] = useState(false);
+  const retryRun = useRef(0);
+  const reauthOpenRef = useRef(false);
+  reauthOpenRef.current = reauthOpen;
   const retrySignerConnect = useCallback(async (): Promise<boolean> => {
+    const run = ++retryRun.current;
+    const current = () => run === retryRun.current;
     setSignerUnreachable(false);
-    try {
-      const ok = await connectWithRecovery();
-      if (!ok) setSignerUnreachable(true);
-      return ok;
-    } catch {
-      setSignerUnreachable(true);
-      return false;
+    // The restore does not raise authState.isConnecting (it connects the page
+    // only once it has been checked), and "Try again" must show it is working.
+    setRetrying(true);
+
+    // Capped as the page-load restore is: a signer can accept the connection
+    // and never answer. Not while the person is being asked to sign in again.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const capped = new Promise<'capped'>((resolve) => {
+      const arm = () => {
+        timer = setTimeout(() => (reauthOpenRef.current ? arm() : resolve('capped')), SSO_SAFETY_CAP_MS);
+      };
+      arm();
+    });
+    const attempt = connectWithRecovery().then(
+      (ok) => {
+        // Also when it answers after the cap: it is reachable after all.
+        if (ok) setSignerUnreachable(false);
+        return { ok, unreachable: !ok };
+      },
+      (error: unknown) => ({ ok: false, unreachable: !(error instanceof SignedOutError) }),
+    );
+    const result = await Promise.race([attempt, capped]);
+    clearTimeout(timer);
+    const { ok, unreachable } = result === 'capped' ? { ok: false, unreachable: true } : result;
+    // A newer retry has taken over: its outcome counts, not this one's.
+    if (current()) {
+      if (unreachable && !connectedRef.current) setSignerUnreachable(true);
+      setRetrying(false);
     }
+    return ok;
   }, [connectWithRecovery]);
 
   // restoreSettled: true once the signer is connected or the restore
@@ -535,7 +543,11 @@ function SessionSyncInner({
         // not reach their signer. Surfacing that as "not connected" is what
         // produced a credential prompt over a valid session. Flag it instead so
         // the app renders recovery, and do NOT report a failed auto-connect.
-        if (classifyRestoreOutcome({ connected: false, hasSession: !!session }) === 'signer-unreachable') {
+        const signedOut = error instanceof SignedOutError;
+        if (
+          !signedOut &&
+          classifyRestoreOutcome({ connected: connectedRef.current, hasSession: !!session }) === 'signer-unreachable'
+        ) {
           setSignerUnreachable(true);
           setRestoreSettled(true);
           return;
@@ -585,13 +597,13 @@ function SessionSyncInner({
     hasSharedSession: hasSharedSession(),
     getSharedSession,
     isCloistrDomain: isCloistrDomain(),
-    isResolving,
+    isResolving: isResolving || retrying,
     restoreSettled,
     signerUnreachable,
     retrySignerConnect,
     offerExtension,
     pin: pinValue,
-  }), [isResolving, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
+  }), [isResolving, retrying, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
 
   // Central login-race guard: hold the app's first render while the signer
   // restore has not settled. Does not check isAuthenticated (the JWT or the

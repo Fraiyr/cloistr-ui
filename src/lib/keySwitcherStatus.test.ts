@@ -37,6 +37,12 @@ vi.mock('../auth/index.js', () => ({
 }));
 
 vi.mock('./session.js', () => ({
+  beginSignIn: () => ({ done() {}, abandon() {} }),
+  beginRestore: () => ({ at: 0, marked: false, held: null }),
+  checkSharedSave: () => 'ok',
+  endsConnection: () => false,
+  noteSignOut: () => {},
+  watchForSignOut: () => () => true,
   isSignedOut: () => false,
   clearSignedOut: () => {},
   isCloistrDomain: () => true,
