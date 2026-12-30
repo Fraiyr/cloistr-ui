@@ -11,6 +11,7 @@
  * sign-in has replaced that session (password, passkey, Lightning). Signing in
  * with an extension or a bunker does neither.
  */
+import { forgetPairing } from './bunkerPairing.js';
 import { clearSharedSession, clearSignedOut, isSignedOut, markSignedOut, noteSignOut } from './session.js';
 
 /** How long a sign-out waits for the signer. The request itself carries on. */
@@ -19,6 +20,8 @@ export const SIGN_OUT_LIMIT_MS = 5_000;
 const NOTICE_ID = 'cloistr-signout-notice';
 /** Keeps the notice across the navigation many apps do on sign-out. */
 const NOTICE_KEY = 'cloistr:signout:notice';
+/** A sign-out the signer had not answered yet when this page was left. */
+const ASKED_KEY = 'cloistr:signout:asked';
 
 const pending = new Set<AbortController>();
 let endedByCaller = false;
@@ -47,6 +50,7 @@ function quietly<T>(fn: () => T): T | undefined {
 
 function hideNotice(): void {
   quietly(() => sessionStorage.removeItem(NOTICE_KEY));
+  quietly(() => sessionStorage.removeItem(ASKED_KEY));
   if (typeof document !== 'undefined') document.getElementById(NOTICE_ID)?.remove();
 }
 
@@ -95,6 +99,21 @@ export function resumeSignOutNotice(): void {
   else hideNotice();
 }
 
+/**
+ * On every page load: show a notice that is still due, and ask the signer again
+ * about a sign-out it never confirmed. Many apps change page on sign-out, before
+ * the signer has answered; then this page says so if it still does not.
+ */
+export async function resumeSignOut(signerUrl: string): Promise<void> {
+  resumeSignOutNotice();
+  const leftWaiting = quietly(() => sessionStorage.getItem(ASKED_KEY));
+  const signInsBefore = signIns;
+  const confirmed = await retrySignOut(signerUrl);
+  if (!leftWaiting) return;
+  quietly(() => sessionStorage.removeItem(ASKED_KEY));
+  if (!confirmed && signIns === signInsBefore) showNotice(signerUrl);
+}
+
 /** True while the signer has not confirmed a sign-out in this browser. */
 export const signOutUnconfirmed = (): boolean => quietly(isSignedOut) ?? false;
 
@@ -135,7 +154,10 @@ export async function endSignerSession(signerUrl: string): Promise<boolean> {
   const signInsBefore = signIns;
   quietly(noteSignOut);
   quietly(markSignedOut);
+  const marked = signOutUnconfirmed();
   quietly(clearSharedSession);
+  forgetPairing();
+  quietly(() => sessionStorage.setItem(ASKED_KEY, '1'));
   for (const fn of signOutListeners) quietly(fn);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -145,8 +167,11 @@ export async function endSignerSession(signerUrl: string): Promise<boolean> {
   // Not cancelled at the limit: a slow signer may still do it.
   const confirmed = await Promise.race([askSigner(signerUrl, new AbortController()), limit]);
   clearTimeout(timer);
+  quietly(() => sessionStorage.removeItem(ASKED_KEY));
   // After a newer sign-in the notice no longer applies.
-  if (!confirmed && signIns === signInsBefore) showNotice(signerUrl);
+  // Confirmed in the meantime by another request: nothing to report either.
+  const settledElsewhere = marked && !signOutUnconfirmed();
+  if (!confirmed && !settledElsewhere && signIns === signInsBefore) showNotice(signerUrl);
   return confirmed;
 }
 

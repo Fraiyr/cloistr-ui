@@ -376,7 +376,7 @@ function SessionSyncInner({
 
   // Saves the shared session with each new connection, refuses one that a
   // sign-out or Cancel has overtaken, and clears it on disconnect.
-  useConnectionGuard({ ownsSharedSession: true });
+  useConnectionGuard({ ownsSharedSession: true, signerUrl });
 
   /**
    * SSO bootstrap: resolve the shared `.cloistr.xyz` signer session on load.

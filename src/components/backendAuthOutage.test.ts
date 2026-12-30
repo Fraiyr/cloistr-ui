@@ -51,6 +51,7 @@ vi.mock('../lib/session.js', () => ({
   checkSharedSave: () => 'ok',
   endsConnection: () => false,
   noteSignOut: () => {},
+  signedOutAt: () => 0,
   watchForSignOut: () => () => true,
   saveSharedSession: m.saveShared,
   clearSharedSession: m.clearShared,
@@ -254,15 +255,21 @@ describe('the token expires while retries still fail', () => {
 describe('one timer, stopped by sign-out and unmount', () => {
   it('failed API calls during an outage do not add timers', async () => {
     await signedIn();
+    // One for the token; two watch for a sign-out, and for someone else, elsewhere.
+    await advance(0); // jsdom's own storage events
+    const idle = vi.getTimerCount();
+    expect(idle).toBe(3);
     routes['/api/auth/refresh'] = reply(503);
     routes['/api/data'] = reply(401);
     await act(async () => {
       await Promise.allSettled([ctx.apiCall('/data'), ctx.apiCall('/data'), ctx.apiCall('/data')]);
     });
     expect(count('/api/auth/refresh')).toBe(1);
-    expect(vi.getTimerCount()).toBe(1);
+    await advance(0);
+    expect(vi.getTimerCount()).toBe(idle);
     await act(async () => { await ctx.apiCall('/data').catch(() => {}); });
-    expect(vi.getTimerCount()).toBe(1);
+    await advance(0);
+    expect(vi.getTimerCount()).toBe(idle);
   });
 
   it('sign-out stops the retries', async () => {
