@@ -55,7 +55,7 @@ An app that stores a bunker address itself must store `withoutBunkerSecret(addre
 | Contacts | `src/main.tsx`: replace `AuthProvider` from `@cloistr/auth` with `SharedAuthProvider` from `@cloistr/ui`. |
 | Space | `src/components/auth/AuthProvider.tsx:295`, `:342`, `:554` are restores: take `beginRestore()` where `watchForSignOut()` is called (`:242`, `:537`) and pass `{ restore: token }` to `saveSharedSession`. `SessionTimeoutWarning.tsx:44`, `:87` sign out without telling the signer: call `endSignerSession`. Remove `loginNip07` and `loginNip46` (`:412`, `:441`), which no screen uses. |
 | Tasks | `frontend/src/components/AuthContext.js:160`: own token, use `onSignedOutElsewhere`. Remove `loginWithExtension` and `loginWithBunker` (`:224`, `:264`), which no screen uses. |
-| Vault | `frontend/web/src/contexts/AuthContext.tsx:230`: own token, use `onSignedOutElsewhere`. |
+| Vault | `frontend/web/src/contexts/AuthContext.tsx:230`: own token, use `onSignedOutElsewhere`. To repeat an unconfirmed sign-out, call `retrySignOut`, not `endSignerSession`, which would also end a newer sign-in made in another app. |
 | Signer | `ui/src/hooks/useSignerAuth.tsx:328`: own token, use `onSignedOutElsewhere`. |
 | Mail | Version bump only; `BackendAuthProvider` drops the old token itself. |
 | Me, Discovery, Photos | Version bump. Unused sign-in functions can go: Me `src/lib/nostr.tsx:113-118`, Discovery `src/lib/nostr.ts:184`, `:194`, Photos `src/components/AuthProvider.tsx:62`, `:73` with its `LoginModal.tsx`. |

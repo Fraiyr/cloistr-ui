@@ -9,6 +9,7 @@
 - Fix: a Cloistr app open in another tab or window signs out when the person signs out, or someone else signs in, anywhere else: at once where the browser reports cookie changes (Chrome, Edge), otherwise within 5 s or when the tab is next looked at. The page is not reloaded, the signer is not asked again, and `sessionStorage` is left alone, so an unsent draft stays.
 - Fix: `BackendAuthProvider` drops its saved token on opening when the person signed out in another app after it was saved. It also saves the shared session with the method really used; it always said extension.
 - Feature: `onSignedOutElsewhere(savedAt, signOutHere)` gives an app with its own token the same two behaviours.
+- Feature: `retrySignOut(signerUrl)` is exported: it asks the signer again about a sign-out it never confirmed, and leaves whoever is signed in now alone. Use it, not `endSignerSession`, for a retry.
 
 ## 0.58.1
 

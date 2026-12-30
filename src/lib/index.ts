@@ -37,7 +37,7 @@ export { onSignedOutElsewhere } from './signedOutElsewhere.js';
 export { withoutBunkerSecret } from './bunkerAddress.js';
 export { claimConnection } from './connectionOrigin.js';
 export type { ConnectionClaim } from './connectionOrigin.js';
-export { endSignerSession, signerSessionReplaced } from './signOut.js';
+export { endSignerSession, retrySignOut, signerSessionReplaced } from './signOut.js';
 // Note: AuthMethod type is exported from './auth' (via collab-common)
 
 // Canonical username validation (mirrors Go cloistr-common/username; DB CHECK is authoritative).
