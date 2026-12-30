@@ -55,7 +55,7 @@ vi.mock('../auth/index.js', () => ({
 
 vi.mock('../lib/session.js', () => ({
   beginSignIn: () => ({ done() {}, abandon() {} }),
-  noteSignIn: () => {},
+  signedOutAt: () => 0,
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   getSharedSession: () => ({ pubkey: 'test-pub', method: 'nip46' }),

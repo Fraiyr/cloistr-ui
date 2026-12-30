@@ -20,6 +20,7 @@ import { BackendAuthProvider, useBackendAuth } from './BackendAuthProvider.js';
 import { LoginModal } from './LoginModal.js';
 import * as session from '../lib/session.js';
 import { withoutBunkerSecret } from '../lib/bunkerAddress.js';
+import { endSignerSession } from '../lib/signOut.js';
 
 declare const jsdom: { reconfigure(o: { url: string }): void };
 
@@ -29,6 +30,12 @@ const PK = getPublicKey(sk);
 const SECRET = 'deadbeefcafe0123deadbeefcafe0123';
 const CLEAN = `bunker://${PK}?relay=wss%3A%2F%2Frelay.test`;
 const LINK = `${CLEAN}&secret=${SECRET}`;
+
+/** Strict, as our signer is: a client it does not know gets in by an unused secret only. */
+let strict = false;
+let unused: Set<string>;
+let known: Set<string>;
+let connects: Array<{ client: string; secret: string }>;
 
 /** What the signer answers a connect with, when it says no. */
 let refusal: string | null = null;
@@ -48,7 +55,12 @@ class SignerSocket {
     const [type, event] = JSON.parse(raw) as [string, Event];
     if (type !== 'EVENT') return;
     const req = JSON.parse(nip04.decrypt(sk, event.pubkey, event.content)) as { id: string; method: string; params: string[] };
-    const answer = req.method === 'connect' && refusal ? { error: refusal } : { result: resultOf(req) };
+    if (req.method === 'connect') {
+      connects.push({ client: event.pubkey, secret: req.params[1] });
+      if (unused.delete(req.params[1])) known.add(event.pubkey);
+    }
+    const no = strict && !known.has(event.pubkey) ? 'unauthorized' : req.method === 'connect' ? refusal : null;
+    const answer = no ? { error: no } : { result: resultOf(req) };
     const reply = finalizeEvent(
       {
         kind: 24133,
@@ -118,6 +130,10 @@ async function signInWithLink() {
 beforeAll(() => jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' }));
 beforeEach(() => {
   refusal = null;
+  strict = false;
+  unused = new Set([SECRET]);
+  known = new Set();
+  connects = [];
   document.cookie.split(';').forEach((c) => {
     const n = c.split('=')[0].trim();
     if (n) document.cookie = `${n}=; domain=.cloistr.xyz; path=/; max-age=0`;
@@ -186,6 +202,87 @@ describe('signing in with a bunker link that carries a secret', () => {
     await soon(() => expect(page.authState.isConnected).toBe(false));
     await page.connectNip46({ bunkerUrl: stored });
     await soon(() => expect(page.authState.pubkey).toBe(PK));
+  });
+});
+
+describe('a reload, with a signer that knows its clients by their key', () => {
+  const PAIRING = 'cloistr:bunker:pairing';
+  /** The page goes; storage and cookies stay. */
+  async function reload(app = () => h(SharedAuthProvider, { signerUrl: SIGNER, children: h(Page) })) {
+    root.unmount();
+    document.body.innerHTML = '';
+    session.__resetSignOutWatch();
+    page = undefined as never;
+    render(app());
+    await soon(() => expect(page).toBeTruthy());
+  }
+  const signedIn = () => soon(() => expect([page.authState.isConnected, page.authState.pubkey]).toEqual([true, PK]));
+  const signedOut = async () => {
+    await new Promise((r) => setTimeout(r, 600));
+    expect(page.authState.isConnected).toBe(false);
+  };
+
+  beforeEach(async () => {
+    strict = true;
+    render(shared());
+    await signInWithLink();
+    await soon(() => expect(localStorage.getItem(PAIRING)).not.toBeNull());
+  });
+
+  it('stays signed in, twice over, by the same client key and without the secret', async () => {
+    await reload();
+    await signedIn();
+    await reload();
+    await signedIn();
+    expect(connects.map((c) => c.secret)).toEqual([SECRET, '', '']);
+    expect(new Set(connects.map((c) => c.client)).size).toBe(1);
+    expect(session.getSharedSession()).toEqual({ method: 'nip46', pubkey: PK, bunkerUrl: CLEAN });
+    expect(await page.signer!.signEvent({ kind: 1, content: 'x', tags: [], created_at: 1, pubkey: PK })).toBeTruthy();
+  });
+
+  it('the client key is in this app\'s own storage only, never in a cookie', () => {
+    const { clientSecretKey } = JSON.parse(localStorage.getItem(PAIRING)!);
+    expect(clientSecretKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(getPublicKey(Uint8Array.from(clientSecretKey.match(/../g)!.map((x: string) => parseInt(x, 16))))).toBe(connects[0].client);
+    expect(decodeURIComponent(document.cookie)).not.toContain(clientSecretKey);
+    expect(localStorage.getItem(PAIRING)).not.toContain(SECRET);
+  });
+
+  it('signing out here deletes it', async () => {
+    await endSignerSession(SIGNER);
+    expect(localStorage.getItem(PAIRING)).toBeNull();
+    void page.disconnect();
+    await reload();
+    await signedOut();
+  });
+
+  it('signed out in another app while this one was closed: deleted on opening, and not signed in', async () => {
+    root.unmount();
+    session.clearSharedSession();
+    document.cookie = `cloistr_signed_out_at=${Date.now() + 2}; domain=.cloistr.xyz; path=/; secure`;
+    await new Promise((r) => setTimeout(r, 10));
+    render(null);
+    await reload();
+    await signedOut();
+    expect(localStorage.getItem(PAIRING)).toBeNull();
+    expect(connects).toHaveLength(1);
+  });
+
+  it('someone else signed in since: deleted, never used', async () => {
+    document.cookie = `cloistr_auth_pubkey=${'cd'.repeat(32)}; domain=.cloistr.xyz; path=/; secure`;
+    await reload();
+    await signedOut();
+    expect(localStorage.getItem(PAIRING)).toBeNull();
+  });
+
+  it('access taken away in the signer: signed out, forgotten, and not asked again', async () => {
+    known.clear();
+    await reload();
+    await signedOut();
+    expect(localStorage.getItem(PAIRING)).toBeNull();
+    await reload();
+    await signedOut();
+    expect(connects, 'the sign-in and one refused restore').toHaveLength(2);
   });
 });
 

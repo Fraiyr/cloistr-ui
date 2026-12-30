@@ -53,7 +53,7 @@ vi.mock('../auth/index.js', () => ({
 // No shared JS-readable cookie: the signer-only sign-in case.
 vi.mock('../lib/session.js', () => ({
   beginSignIn: () => ({ done() {}, abandon() {} }),
-  noteSignIn: () => {},
+  signedOutAt: () => 0,
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   isSignedOut: () => false,

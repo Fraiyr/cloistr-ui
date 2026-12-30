@@ -5,6 +5,11 @@
 - Change: a stored bunker address no longer includes its `secret=` parameter, in the shared cookie or in localStorage; an older stored value is cleaned when an app opens. Signing in and reconnecting work as before. An app that saves the address itself should pass it through the new `withoutBunkerSecret(address)`.
 - Fix: a bunker link the signer refuses says so ("Your signer refused this link. It may be used or expired; make a new one.") and leaves the dialog open.
 - Fix: Sign out takes effect at once. The user menu waited for the signer's answer, up to 5 s, before it signed out of the app. Now it first records the sign-out, clears the shared session and signs out of the app, then waits for the signer. The "not confirmed" notice still appears, also when the app changes page in the meantime.
+- Fix: a sign-in with a bunker link survives a reload, in the app where it was made. The app's client key is kept in that app's own localStorage, never in a cookie, and used only while the shared session is still that sign-in. Signing out deletes it. Needs `@cloistr/auth` 1.4.2 or 2.0.1.
+- Fix: a Cloistr app open in another tab or window signs out when the person signs out, or someone else signs in, anywhere else: at once where the browser reports cookie changes (Chrome, Edge), otherwise within 5 s or when the tab is next looked at. The page is not reloaded, the signer is not asked again, and `sessionStorage` is left alone, so an unsent draft stays. Before it lets go for another key, the page asks the signer whether both keys are this person's own. A new sign-in made in another tab of the same app is left alone.
+- Fix: `BackendAuthProvider` drops its saved token on opening when the person signed out in another app after it was saved. It also saves the shared session with the method really used; it always said extension.
+- Feature: `onSignedOutElsewhere(savedAt, signOutHere)` gives an app with its own token the same two behaviours.
+- Feature: `retrySignOut(signerUrl)` is exported: it asks the signer again about a sign-out it never confirmed, and leaves whoever is signed in now alone. Use it, not `endSignerSession`, for a retry.
 
 ## 0.58.1
 

@@ -100,7 +100,7 @@ vi.mock('nostr-tools/pure', () => ({
 
 vi.mock('../lib/session.js', () => ({
   beginSignIn: () => ({ done() {}, abandon() {} }),
-  noteSignIn: () => {},
+  signedOutAt: () => 0,
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   saveSharedSession: vi.fn(),
@@ -238,7 +238,7 @@ describe('sign-out hits the per-session endpoint at runtime', () => {
 
     // Flush mount-time effects (token restore, SSO probes, etc.).
     await act(async () => {
-      await vi.runAllTimersAsync();
+      await vi.advanceTimersByTimeAsync(60_000);
     });
 
     // Clear fetch spy so only the logout call is asserted.
