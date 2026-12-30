@@ -292,21 +292,26 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     refreshTimerRef.current = null;
   }, []);
 
-  /** Forget this app's token. The shared Cloistr session is left alone. */
-  const dropToken = useCallback(() => {
+  /** Show nobody signed in on this page. What is stored stays. */
+  const clearPage = useCallback(() => {
     stopTimer();
     failuresRef.current = 0;
     tokenRef.current = null;
     userRef.current = null;
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('token_expiry');
-    localStorage.removeItem('user_pubkey');
-    forgetTokenAge();
     setUser(null);
     setToken(null);
     setTokenExpiry(null);
     setAuthError(null);
   }, [stopTimer]);
+
+  /** Forget this app's token. The shared Cloistr session is left alone. */
+  const dropToken = useCallback(() => {
+    clearPage();
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('token_expiry');
+    localStorage.removeItem('user_pubkey');
+    forgetTokenAge();
+  }, [clearPage]);
 
   /**
    * Sign out, including the session shared with every other Cloistr app. Only
@@ -803,9 +808,15 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // A sign-out in another app, or in another tab of this one, while this page is
   // open. The signer was asked there; here only this page signs out. The guard
   // above calls the same when someone else has signed in.
+  //
+  // Another tab of this app shares the storage and may have signed in anew
+  // since: its token is not this page's to delete.
   signOutHereRef.current = () => {
+    const stored = localStorage.getItem('access_token');
+    const mine = !stored || stored === tokenRef.current || signedOutAt() > tokenSavedAt(stored);
     blockSignIn();
-    dropToken();
+    if (mine) dropToken();
+    else clearPage();
   };
   useEffect(() => {
     if (!token) return;

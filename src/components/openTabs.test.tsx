@@ -313,3 +313,50 @@ it('onSignedOutElsewhere: an app with its own token, open and closed', async () 
   onSignedOutElsewhere(() => savedAt, out)(); // nobody signed in
   expect(out).toHaveBeenCalledTimes(2);
 });
+
+// From cloistr-audit's review of !110.
+describe('two tabs of the SAME app: letting go in one must not undo a sign-in made in the other', () => {
+  const app = () => h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Backend) });
+  /** What the second tab of this app stores when its sign-in ends. */
+  const otherTabSignsIn = (pubkey: string) => {
+    localStorage.setItem('token_signed_in', JSON.stringify({ mark: 'OTHER-TABS-TOKEN'.slice(-16), at: Date.now() }));
+    localStorage.setItem('access_token', 'OTHER-TABS-TOKEN');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 3600e3).toISOString());
+    localStorage.setItem('user_pubkey', pubkey);
+  };
+  beforeEach(async () => {
+    render(app());
+    await soon(() => expect(auth).toBeTruthy());
+    await auth.loginWithExtension();
+    await soon(() => expect(shows()).toBe('private data'));
+    await new Promise((r) => setTimeout(r, 5));
+  });
+
+  it('someone else signs in to Mail in the second tab: their token stays', async () => {
+    await signInElsewhere(X);
+    otherTabSignsIn(X);
+    look();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(localStorage.getItem('access_token')).toBe('OTHER-TABS-TOKEN');
+  });
+
+  it('the person signs out and in again in the second tab: the new token stays', async () => {
+    await signOutElsewhere();
+    await new Promise((r) => setTimeout(r, 5));
+    await signInElsewhere(Y);
+    otherTabSignsIn(Y);
+    look();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(localStorage.getItem('access_token')).toBe('OTHER-TABS-TOKEN');
+  });
+
+  it('the same with a bunker link: the new pairing stays', async () => {
+    await signOutElsewhere();
+    await new Promise((r) => setTimeout(r, 5));
+    await signInElsewhere(Y);
+    localStorage.setItem('cloistr:bunker:pairing', JSON.stringify({ address: 'bunker://x', pubkey: Y, clientSecretKey: 'k', savedAt: Date.now() }));
+    look();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(localStorage.getItem('cloistr:bunker:pairing')).not.toBeNull();
+  });
+});

@@ -52,6 +52,8 @@ export function useConnectionGuard(opts: {
   const before = useRef({ connected: authState?.isConnected ?? false, signer, pubkey: authState?.pubkey });
   const good = useRef<Good | null>(null);
   const dropping = useRef(false);
+  /** The bunker client key this page is connected with, if any. */
+  const clientKey = useRef<string | null>(null);
   /** How things stood when the page took its present connection. */
   const taken = useRef<{ stillSignedIn: () => boolean; shared: string | null } | null>(null);
 
@@ -66,7 +68,9 @@ export function useConnectionGuard(opts: {
       taken.current = null;
       // Not for a connection refused below: the shared session may be a newer one.
       if (was.connected && own && !dropping.current) clearSharedSessionWrittenHere();
-      if (was.connected) forgetPairing();
+      // Only this page's own: the person's own sign-out deletes any (lib/signOut.ts).
+      if (was.connected) forgetPairing(clientKey.current);
+      clientKey.current = null;
       dropping.current = false;
       return;
     }
@@ -101,6 +105,7 @@ export function useConnectionGuard(opts: {
       if (origin || connectedNow) taken.current = { stillSignedIn: watchForSignOut(), shared: sharedPubkey() };
     }
     if (signer) {
+      clientKey.current = signer.getClientSecretKey?.() ?? null;
       const identity = keys?.find((k) => k.pubkey === pubkey) ?? { pubkey, method };
       good.current = { identity: { ...identity, method }, signer, keys: keys ?? [] };
     }
@@ -145,7 +150,8 @@ export function useConnectionGuard(opts: {
         if (!own) return letGo();
         then.shared = now;
         if (isConnected) {
-          act.current.setKeys(list.map((k) => ({ ...k, ...keys?.find((known) => known.pubkey === k.pubkey) })));
+          const known = keys ?? [];
+          act.current.setKeys([...known, ...list.filter((k) => !known.some((o) => o.pubkey === k.pubkey))]);
         }
       });
     };

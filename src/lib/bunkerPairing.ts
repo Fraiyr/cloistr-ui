@@ -47,8 +47,16 @@ export function savePairing(
   }
 }
 
-export function forgetPairing(): void {
+/**
+ * With a client key: only if the kept one is that. Another tab of this app
+ * shares the storage, and may have signed in anew since.
+ */
+export function forgetPairing(onlyClientKey?: string | null): void {
   try {
+    if (onlyClientKey !== undefined) {
+      const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<BunkerPairing> | null;
+      if (!kept || kept.clientSecretKey !== onlyClientKey) return;
+    }
     localStorage.removeItem(KEY);
   } catch {
     // Storage is blocked: nothing was kept.
