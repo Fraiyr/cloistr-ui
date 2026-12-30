@@ -2,9 +2,9 @@
  * Re-export auth from @cloistr/auth
  * This provides a unified auth system across all Cloistr applications.
  */
+export { AuthProvider } from './AuthProvider.js';
 export {
   // React context and hooks
-  AuthProvider,
   useNostrAuth,
   useAuthHelpers,
   // NIP-07

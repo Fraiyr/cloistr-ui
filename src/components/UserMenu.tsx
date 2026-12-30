@@ -150,9 +150,8 @@ export function UserMenu({
   // the user is signed in.
   const activeNip05 = useNip05(effectivePubkey, activeKeyName, signerUrl, identityDomain);
 
-  // Per-session sign-out: ends this browser's shared session at the signer,
-  // then signs out of the app whatever the signer said. endSignerSession waits
-  // a few seconds at most, and tells the user if the signer did not confirm.
+  // Per-session sign-out: at once here, then at the signer. The next person at
+  // this screen must not see private data while a signer is slow.
   const handleSignOut = async () => {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
@@ -161,19 +160,19 @@ export function UserMenu({
     setSigningOut(true);
     setIsOpen(false);
 
-    let done = false;
-    const signOutHere = () => {
-      if (done) return;
-      done = true;
-      runLocalSignOut(onLogout ?? disconnect);
-    };
-    // A page closed during the wait must not stay signed in.
-    window.addEventListener('pagehide', signOutHere);
+    // Before it first waits, this marks the sign-out, clears the shared session
+    // and sends the request, which outlives the page. So a reload from here on
+    // stays signed out, and the user is told if the signer does not confirm.
+    const asked = endSignerSession(signerUrl);
     try {
-      await endSignerSession(signerUrl);
-      signOutHere();
+      runLocalSignOut(onLogout ?? disconnect);
+    } catch (error) {
+      // The app's own sign-out failed; the shared one goes on.
+      console.error('Sign-out in this app failed:', error);
+    }
+    try {
+      await asked;
     } finally {
-      window.removeEventListener('pagehide', signOutHere);
       signingOutRef.current = false;
       setSigningOut(false);
     }

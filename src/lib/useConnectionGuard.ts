@@ -6,18 +6,25 @@
  * not stay signed in through it either: it goes back to the connection it had,
  * or to none.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useNostrAuth } from '../auth/index.js';
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
   checkSharedSave,
   clearSharedSessionWrittenHere,
   endsConnection,
+  getSharedSession,
   saveSharedSession,
+  watchForSignOut,
   type SharedSession,
 } from './session.js';
 import { takeOrigin } from './connectionOrigin.js';
-import { activeBunkerUrl } from './signerReauth.js';
+import { activeBunkerUrl, fetchSignerKeysIfSignedIn } from './signerReauth.js';
+import { forgetPairing, savePairing } from './bunkerPairing.js';
+import { whenSessionMayHaveChanged } from './signedOutElsewhere.js';
+
+/** Someone else's page must not stay open long for a signer that does not answer. */
+const KEYS_LIMIT_MS = 5_000;
 
 interface Good {
   identity: KeyIdentity;
@@ -28,15 +35,27 @@ interface Good {
 export function useConnectionGuard(opts: {
   /** Save and clear the shared session with the connection (SharedAuthProvider). */
   ownsSharedSession: boolean;
+  /** Asked for this browser's keys before the page lets go for someone else. */
+  signerUrl: string;
+  /** Who the app shows without a connection (BackendAuthProvider's own token). */
+  account?: string | null;
+  /** Someone signed out, or in as someone else, in another tab: this page has just let go. */
+  onSignedOutElsewhere?: () => void;
 }): void {
   const { authState, signer, registerKey, setKeys, disconnect } = useNostrAuth();
   const act = useRef({ registerKey, setKeys, disconnect });
   act.current = { registerKey, setKeys, disconnect };
   const own = opts.ownsSharedSession;
+  const signedOutElsewhere = useRef(opts.onSignedOutElsewhere);
+  signedOutElsewhere.current = opts.onSignedOutElsewhere;
 
   const before = useRef({ connected: authState?.isConnected ?? false, signer, pubkey: authState?.pubkey });
   const good = useRef<Good | null>(null);
   const dropping = useRef(false);
+  /** The bunker client key this page is connected with, if any. */
+  const clientKey = useRef<string | null>(null);
+  /** How things stood when the page took its present connection. */
+  const taken = useRef<{ stillSignedIn: () => boolean; shared: string | null } | null>(null);
 
   const { isConnected, pubkey, method, keys } = authState ?? {};
   // Before the browser draws: a refused connection must not show even briefly.
@@ -46,8 +65,12 @@ export function useConnectionGuard(opts: {
 
     if (!isConnected) {
       good.current = null;
+      taken.current = null;
       // Not for a connection refused below: the shared session may be a newer one.
       if (was.connected && own && !dropping.current) clearSharedSessionWrittenHere();
+      // Only this page's own: the person's own sign-out deletes any (lib/signOut.ts).
+      if (was.connected) forgetPairing(clientKey.current);
+      clientKey.current = null;
       dropping.current = false;
       return;
     }
@@ -75,12 +98,89 @@ export function useConnectionGuard(opts: {
       }
       // Switching keys, or wrapping the same signer, is not a new connection.
       if (own && (origin || connectedNow)) saveSharedSession(session, origin);
+      if (origin && 'signIn' in origin) {
+        if (method === 'nip46' && known && signer) savePairing(known, pubkey, signer);
+        else forgetPairing(); // one from an earlier sign-in
+      }
+      if (origin || connectedNow) taken.current = { stillSignedIn: watchForSignOut(), shared: sharedPubkey() };
     }
     if (signer) {
+      clientKey.current = signer.getClientSecretKey?.() ?? null;
       const identity = keys?.find((k) => k.pubkey === pubkey) ?? { pubkey, method };
       good.current = { identity: { ...identity, method }, signer, keys: keys ?? [] };
     }
   }, [isConnected, pubkey, method, keys, signer, own]);
+
+  // A sign-out, or a sign-in as someone else, in another tab or app.
+  const { signerUrl } = opts;
+  const me = (isConnected ? pubkey : opts.account) ?? null;
+  useEffect(() => {
+    if (!me) return;
+    // Without a connection there is only the app's own login to compare with.
+    const alone = isConnected ? null : { stillSignedIn: watchForSignOut(), shared: me };
+    let stopped = false;
+    let asking = false;
+
+    const letGo = () => {
+      stopped = true;
+      taken.current = null;
+      // The signer has been asked where it happened, and the shared session is
+      // now someone else's or gone: touch neither.
+      if (isConnected) {
+        dropping.current = true;
+        void act.current.disconnect();
+      }
+      signedOutElsewhere.current?.();
+    };
+
+    const look = () => {
+      const then = alone ?? taken.current;
+      if (stopped || !then) return;
+      if (!then.stillSignedIn()) return letGo();
+      const now = sharedPubkey();
+      if (now === null || now === then.shared || now === me || keys?.some((k) => k.pubkey === now)) return;
+      // Another key: someone else, or the same person's own. This page may know
+      // only the key it signed in with, so ask the signer whose keys these are.
+      if (asking) return;
+      asking = true;
+      void keysOfThisBrowser(signerUrl).then((list) => {
+        asking = false;
+        if (stopped) return;
+        const own = [me, now].every((key) => list.some((k) => k.pubkey === key));
+        if (!own) return letGo();
+        then.shared = now;
+        if (isConnected) {
+          const known = keys ?? [];
+          act.current.setKeys([...known, ...list.filter((k) => !known.some((o) => o.pubkey === k.pubkey))]);
+        }
+      });
+    };
+    if (alone) look(); // it may have happened while the app was closed
+    const stop = whenSessionMayHaveChanged(look);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [isConnected, me, keys, signerUrl]);
+}
+
+/** Empty when nobody is signed in to the signer, or it does not say in time. */
+async function keysOfThisBrowser(signerUrl: string): Promise<KeyIdentity[]> {
+  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), KEYS_LIMIT_MS));
+  const listed = await Promise.race([fetchSignerKeysIfSignedIn(signerUrl).catch(() => null), late]);
+  return ((listed ?? []) as Array<{ id: string; pubkey?: string; name?: string }>).map((k) => ({
+    pubkey: k.pubkey ?? k.id,
+    method: 'nip46' as const,
+    name: k.name,
+  }));
+}
+
+function sharedPubkey(): string | null {
+  try {
+    return getSharedSession()?.pubkey ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** @cloistr/auth's storage key for a bunker connection (context.js). */

@@ -7,12 +7,14 @@
  */
 
 import type { AuthMethod } from '@cloistr/auth';
+import { withoutBunkerSecret } from './bunkerAddress.js';
 import { getCookieDomain, isCloistrHostname, getEnvironment } from './runtimeConfig.js';
 
 export interface SharedSession {
   method: AuthMethod;
   pubkey: string;
-  bunkerUrl?: string; // Only for NIP-46
+  /** Only for NIP-46. Stored and returned without its pairing secret. */
+  bunkerUrl?: string;
 }
 
 /**
@@ -197,7 +199,7 @@ function writeSession(session: SharedSession): void {
   setCookie(getCookieKeys().PUBKEY, session.pubkey);
 
   if (session.method === 'nip46' && session.bunkerUrl) {
-    setCookie(getCookieKeys().BUNKER, session.bunkerUrl);
+    setCookie(getCookieKeys().BUNKER, withoutBunkerSecret(session.bunkerUrl));
   } else {
     deleteCookie(getCookieKeys().BUNKER);
   }
@@ -227,7 +229,9 @@ function readSharedSession(): SharedSession | null {
   if (method === 'nip46') {
     const bunkerUrl = getCookie(getCookieKeys().BUNKER);
     if (bunkerUrl) {
-      session.bunkerUrl = bunkerUrl;
+      session.bunkerUrl = withoutBunkerSecret(bunkerUrl);
+      // Left by an older version, here or in another app: remove it for good.
+      if (session.bunkerUrl !== bunkerUrl) setCookie(getCookieKeys().BUNKER, session.bunkerUrl);
     }
   }
 
@@ -382,7 +386,9 @@ export const endsConnection = (v: SaveVerdict): boolean =>
   v === 'signed-out' || v === 'given-up' || v === 'moved';
 
 const sameSession = (a: SharedSession | null, b: SharedSession | null): boolean =>
-  a?.method === b?.method && a?.pubkey === b?.pubkey && (a?.bunkerUrl ?? '') === (b?.bunkerUrl ?? '');
+  a?.method === b?.method &&
+  a?.pubkey === b?.pubkey &&
+  withoutBunkerSecret(a?.bunkerUrl ?? '') === withoutBunkerSecret(b?.bunkerUrl ?? '');
 
 export function checkSharedSave(session: SharedSession, origin?: SaveOrigin): SaveVerdict {
   if (origin && 'signIn' in origin) {

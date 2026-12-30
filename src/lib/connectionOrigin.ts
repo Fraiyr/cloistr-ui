@@ -10,6 +10,7 @@
  * restores in this library never use them, and always name their signer.
  */
 import type { AuthMethod } from '@cloistr/auth';
+import { withoutBunkerSecret } from './bunkerAddress.js';
 import type { SaveOrigin, SignInAttempt } from './session.js';
 
 const origins = new WeakMap<object, { origin: SaveOrigin; landed: boolean }>();
@@ -59,7 +60,8 @@ export function claimConnection(
   const claim: Claim = {
     attempt,
     method: kind.method,
-    bunkerUrl: kind.bunkerUrl,
+    // Compared, never kept whole: the connection may report it without its secret.
+    bunkerUrl: kind.bunkerUrl && withoutBunkerSecret(kind.bunkerUrl),
     waiting: !!kind.untilApproved,
   };
   const release = () => {
@@ -101,7 +103,7 @@ export function takeOrigin(c: {
       (k) =>
         !k.waiting &&
         k.method === c.method &&
-        (!k.bunkerUrl || !c.bunkerUrl || k.bunkerUrl === c.bunkerUrl),
+        (!k.bunkerUrl || !c.bunkerUrl || k.bunkerUrl === withoutBunkerSecret(c.bunkerUrl)),
     );
   if (!claim) return undefined;
   claims = claims.filter((k) => k !== claim);

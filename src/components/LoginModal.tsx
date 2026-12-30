@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import { beginSignIn, type SignInAttempt } from '../lib/session.js';
+import { LINK_REFUSED, signerRefused } from '../lib/bunkerAddress.js';
 import { claimConnection } from '../lib/connectionOrigin.js';
 import QRCode from 'qrcode';
 import type { NostrConnectSession } from '@cloistr/auth';
@@ -151,12 +152,13 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   // connectNip07 and connectNip46 report a failure (a refused extension prompt)
   // only through authState, and the copy a handler holds is from before the
   // call. So render again and read it then.
-  const outcomeWaiters = useRef<Array<(ok: boolean) => void>>([]);
+  const outcomeWaiters = useRef<Array<(r: { ok: boolean; error: string | null }) => void>>([]);
   const [outcomeAsked, askOutcome] = useState(0);
   useEffect(() => {
     const waiting = outcomeWaiters.current;
     outcomeWaiters.current = [];
-    waiting.forEach((resolve) => resolve(!!authState.isConnected && !authState.error));
+    const error = authState.error ?? null;
+    waiting.forEach((resolve) => resolve({ ok: !!authState.isConnected && !error, error }));
     // Only when asked: authState is read as of that render.
   }, [outcomeAsked]);
 
@@ -424,8 +426,8 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     return true;
   };
 
-  const connectWorked = () =>
-    new Promise<boolean>((resolve) => {
+  const connectOutcome = () =>
+    new Promise<{ ok: boolean; error: string | null }>((resolve) => {
       outcomeWaiters.current.push(resolve);
       askOutcome((n) => n + 1);
     });
@@ -438,9 +440,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     const signIn = startSignIn();
     const claim = claimConnection(signIn, kind);
     await connect();
-    if (!(await connectWorked())) {
+    const { ok, error } = await connectOutcome();
+    if (!ok) {
       claim.release();
-      if (current(signIn)) abandonSignIn(); // refused or failed: the error is on screen
+      if (!current(signIn)) return;
+      abandonSignIn(); // refused or failed: the dialog stays, with the reason
+      if (kind.method === 'nip46' && signerRefused(error)) setLocalError(LINK_REFUSED);
       return;
     }
     if (!current(signIn)) return; // accepted after Cancel: the provider lets go of it
