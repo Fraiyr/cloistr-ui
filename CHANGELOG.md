@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.58.2
+
+- Change: a stored bunker address no longer includes its `secret=` parameter, in the shared cookie or in localStorage; an older stored value is cleaned when an app opens. Signing in and reconnecting work as before. An app that saves the address itself should pass it through the new `withoutBunkerSecret(address)`.
+
 ## 0.58.1
 
 - Fix: a restore that began before a sign-out can no longer bring that person back, in the shared session or on the page (found in Space). Every save now says where it comes from, and nothing is ever written and then undone.
