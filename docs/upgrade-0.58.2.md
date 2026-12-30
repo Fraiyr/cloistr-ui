@@ -16,7 +16,7 @@ Line numbers are from each repo's default branch on 2026-12-29.
 A sign-in the app starts itself must say so. Otherwise, after signing out and in again on the same page, the other apps are not signed in.
 
 ```ts
-import { beginSignIn, claimConnection } from '@cloistr/ui/lib';
+import { beginSignIn, claimConnection } from '@cloistr/ui';
 
 const attempt = beginSignIn();
 const claim = claimConnection(attempt, { method: 'nip07' }); // bunker: { method: 'nip46', bunkerUrl }
@@ -31,7 +31,7 @@ Follow the outcome from a component that stays on the page, such as the app root
 ## Own saved login (its own token)
 
 ```ts
-import { onSignedOutElsewhere } from '@cloistr/ui/lib';
+import { onSignedOutElsewhere } from '@cloistr/ui';
 
 useEffect(() => {
   if (!token) return;
