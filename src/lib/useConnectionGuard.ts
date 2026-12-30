@@ -6,18 +6,22 @@
  * not stay signed in through it either: it goes back to the connection it had,
  * or to none.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useNostrAuth } from '../auth/index.js';
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
   checkSharedSave,
   clearSharedSessionWrittenHere,
   endsConnection,
+  getSharedSession,
   saveSharedSession,
+  watchForSignOut,
   type SharedSession,
 } from './session.js';
 import { takeOrigin } from './connectionOrigin.js';
 import { activeBunkerUrl } from './signerReauth.js';
+import { forgetPairing, savePairing } from './bunkerPairing.js';
+import { whenSessionMayHaveChanged } from './signedOutElsewhere.js';
 
 interface Good {
   identity: KeyIdentity;
@@ -28,15 +32,21 @@ interface Good {
 export function useConnectionGuard(opts: {
   /** Save and clear the shared session with the connection (SharedAuthProvider). */
   ownsSharedSession: boolean;
+  /** Someone signed out, or in as someone else, in another tab: this page has just let go. */
+  onSignedOutElsewhere?: () => void;
 }): void {
   const { authState, signer, registerKey, setKeys, disconnect } = useNostrAuth();
   const act = useRef({ registerKey, setKeys, disconnect });
   act.current = { registerKey, setKeys, disconnect };
   const own = opts.ownsSharedSession;
+  const signedOutElsewhere = useRef(opts.onSignedOutElsewhere);
+  signedOutElsewhere.current = opts.onSignedOutElsewhere;
 
   const before = useRef({ connected: authState?.isConnected ?? false, signer, pubkey: authState?.pubkey });
   const good = useRef<Good | null>(null);
   const dropping = useRef(false);
+  /** How things stood when the page took its present connection. */
+  const taken = useRef<{ stillSignedIn: () => boolean; shared: string | null } | null>(null);
 
   const { isConnected, pubkey, method, keys } = authState ?? {};
   // Before the browser draws: a refused connection must not show even briefly.
@@ -46,8 +56,10 @@ export function useConnectionGuard(opts: {
 
     if (!isConnected) {
       good.current = null;
+      taken.current = null;
       // Not for a connection refused below: the shared session may be a newer one.
       if (was.connected && own && !dropping.current) clearSharedSessionWrittenHere();
+      if (was.connected) forgetPairing();
       dropping.current = false;
       return;
     }
@@ -75,12 +87,44 @@ export function useConnectionGuard(opts: {
       }
       // Switching keys, or wrapping the same signer, is not a new connection.
       if (own && (origin || connectedNow)) saveSharedSession(session, origin);
+      if (origin && 'signIn' in origin) {
+        if (method === 'nip46' && known && signer) savePairing(known, pubkey, signer);
+        else forgetPairing(); // one from an earlier sign-in
+      }
+      if (origin || connectedNow) taken.current = { stillSignedIn: watchForSignOut(), shared: sharedPubkey() };
     }
     if (signer) {
       const identity = keys?.find((k) => k.pubkey === pubkey) ?? { pubkey, method };
       good.current = { identity: { ...identity, method }, signer, keys: keys ?? [] };
     }
   }, [isConnected, pubkey, method, keys, signer, own]);
+
+  // A sign-out, or a sign-in as someone else, in another tab or app.
+  useEffect(() => {
+    if (!isConnected) return;
+    return whenSessionMayHaveChanged(() => {
+      const then = taken.current;
+      if (!then) return;
+      const now = sharedPubkey();
+      const someoneElse =
+        now !== null && now !== then.shared && now !== pubkey && !keys?.some((k) => k.pubkey === now);
+      if (then.stillSignedIn() && !someoneElse) return;
+      taken.current = null;
+      // The signer has been asked where it happened, and the shared session is
+      // now someone else's or gone: touch neither.
+      dropping.current = true;
+      void act.current.disconnect();
+      signedOutElsewhere.current?.();
+    });
+  }, [isConnected, pubkey, keys]);
+}
+
+function sharedPubkey(): string | null {
+  try {
+    return getSharedSession()?.pubkey ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** @cloistr/auth's storage key for a bunker connection (context.js). */

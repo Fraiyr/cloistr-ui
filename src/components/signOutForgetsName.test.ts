@@ -93,7 +93,7 @@ vi.mock('nostr-tools/pure', () => ({
 
 vi.mock('../lib/session.js', () => ({
   beginSignIn: () => ({ done() {}, abandon() {} }),
-  noteSignIn: () => {},
+  signedOutAt: () => 0,
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   saveSharedSession: vi.fn(),

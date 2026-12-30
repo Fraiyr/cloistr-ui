@@ -24,7 +24,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNostrAuth, connectNip07, isNip07Supported } from '../auth/index.js';
+import { useNostrAuth, connectNip07, connectNip46, isNip07Supported } from '../auth/index.js';
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import { startNostrConnect } from '@cloistr/auth';
 import type { NostrConnectSession } from '@cloistr/auth';
@@ -42,6 +42,8 @@ import {
   signInSavedSince,
 } from './session.js';
 import { bindConnection } from './connectionOrigin.js';
+import { forgetPairing, readPairing } from './bunkerPairing.js';
+import { signerRefused } from './bunkerAddress.js';
 import { onSignOut, resumeSignOut, signOutCount } from './signOut.js';
 
 /**
@@ -369,12 +371,46 @@ export function useKeySwitcherBootstrap(
     // instead (see attemptAutoConnect / initAuth in those providers).
     if (!isCloistrDomain()) return false;
 
-    // The user signed out and the signer never confirmed: its session may still
-    // be alive, and restoring it would sign them straight back in.
-    if (isSignedOut()) return false;
     const signOutsBefore = signOutCount();
     // What this restore saw as it began; it goes with the connection it makes.
     const restore = beginRestore();
+
+    // Signed in here with their own bunker: that connection, not the Cloistr
+    // signer's session, which may be another account's. Before the check below:
+    // such a sign-in can follow a sign-out the signer never confirmed.
+    const pairing = readPairing();
+    if (pairing) {
+      const { address, pubkey, clientSecretKey } = pairing;
+      try {
+        const signer = await connectNip46({ bunkerUrl: address, clientSecretKey });
+        const overtaken =
+          signOutCount() !== signOutsBefore ||
+          endsConnection(checkSharedSave({ method: 'nip46', pubkey, bunkerUrl: address }, { restore }));
+        if (overtaken || (await signer.getPublicKey()) !== pubkey) {
+          void Promise.resolve(signer.disconnect?.()).catch(() => {});
+          return false;
+        }
+        bindConnection(signer, { restore });
+        registerKey({ pubkey, method: 'nip46', bunkerUrl: address }, signer, { activate: true });
+        return true;
+      } catch (err) {
+        if (signOutCount() !== signOutsBefore) return false;
+        // The person took this app's access away in their signer.
+        if (signerRefused(err instanceof Error ? err.message : null)) {
+          forgetPairing();
+          return false;
+        }
+        // Asked and not answered: the signer may be waiting for the person to
+        // approve. Never ask again by itself, which would queue a second request.
+        const silent = err instanceof Error && /time(?:d)? ?-?out/i.test(err.message);
+        const code = silent ? 'TIMEOUT' : 'CONNECTION_FAILED';
+        throw Object.assign(new Error(`${code}: the bunker could not be reached`), { code });
+      }
+    }
+
+    // The user signed out and the signer never confirmed: its session may still
+    // be alive, and restoring it would sign them straight back in.
+    if (isSignedOut()) return false;
 
     // Session first: a signed-out page must never request /api/v1/keys (401).
     const listed = await fetchSignerKeysIfSignedIn(signerUrl);

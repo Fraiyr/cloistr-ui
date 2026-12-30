@@ -58,11 +58,16 @@ import {
   beginSignIn,
   beginRestore,
   checkSharedSave,
+  signedOutAt,
   endsConnection,
 } from '../lib/session.js';
 import type { SharedSession, SaveOrigin } from '../lib/session.js';
 import { claimConnection, originOfConnection } from '../lib/connectionOrigin.js';
 import { useConnectionGuard } from '../lib/useConnectionGuard.js';
+import { onSignedOutElsewhere } from '../lib/signedOutElsewhere.js';
+import { forgetPairing, savePairing } from '../lib/bunkerPairing.js';
+import { activeBunkerUrl } from '../lib/signerReauth.js';
+import { forgetTokenAge, noteTokenRenewed, noteTokenSaved, tokenSavedAt } from '../lib/tokenAge.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
 import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked } from '../lib/signOut.js';
 import {
@@ -240,6 +245,8 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   const [ssoExchangeRound, setSsoExchangeRound] = useState(0);
   const signerMethodRef = useRef(authState?.method);
   signerMethodRef.current = authState?.method;
+  const authStateRef = useRef(authState);
+  authStateRef.current = authState;
 
   // Key-switcher bootstrap: populates authState.keys, mints the active signer,
   // syncs the active-key cookie, and handles cross-tab propagation — identical
@@ -286,6 +293,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     localStorage.removeItem('access_token');
     localStorage.removeItem('token_expiry');
     localStorage.removeItem('user_pubkey');
+    forgetTokenAge();
     setUser(null);
     setToken(null);
     setTokenExpiry(null);
@@ -300,6 +308,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   const clearAuth = useCallback(() => {
     dropToken();
     clearSharedSession();
+    forgetPairing();
   }, [dropToken]);
 
   /** The user signed out: nothing already in flight may sign them back in. */
@@ -444,6 +453,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         return 'unavailable';
       }
 
+      noteTokenRenewed(currentToken, data.access_token);
       localStorage.setItem('access_token', data.access_token);
       localStorage.setItem('token_expiry', data.expires_at);
       // Auto-renew SSO cookies on token refresh
@@ -468,6 +478,12 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     // Nothing to validate is not a sign-out: the shared session may be about
     // to sign this app in.
     if (!storedToken || !storedExpiry) {
+      dropToken();
+      return false;
+    }
+
+    // Signed out in another app after this sign-in, while this one was closed.
+    if (signedOutAt() > tokenSavedAt(storedToken)) {
       dropToken();
       return false;
     }
@@ -526,7 +542,8 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
 
   const performBackendAuth = useCallback(
     // `origin`: where the shared-session save comes from (lib/session.ts).
-    async (signer: SignerInterface, origin: SaveOrigin) => {
+    // `how`: how the person signed in, for the other apps.
+    async (signer: SignerInterface, origin: SaveOrigin, how: Omit<SharedSession, 'pubkey'>) => {
       const signOuts = signOutCountRef.current;
       const pubkey = await signer.getPublicKey();
       // Signed out (here or in another tab), cancelled, or replaced by another
@@ -587,6 +604,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       stopIfOvertaken(authResult.user.pubkey);
 
       // Store auth data
+      noteTokenSaved(authResult.access_token);
       localStorage.setItem('access_token', authResult.access_token);
       localStorage.setItem('token_expiry', authResult.expires_at);
       localStorage.setItem('user_pubkey', authResult.user.pubkey);
@@ -596,7 +614,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       // Save to shared session for SSO
       saveSharedSession(
         {
-          method: 'nip07',
+          ...how,
           pubkey: authResult.user.pubkey,
         },
         origin,
@@ -619,7 +637,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       // Then perform the backend JWT exchange directly with a fresh extension signer.
       await connectNip07Ctx();
       const signer = await connectNip07();
-      await performBackendAuth(signer, { signIn: attempt });
+      await performBackendAuth(signer, { signIn: attempt }, { method: 'nip07' });
       signedInWithoutSignerSession(config.signerUrl);
       attempt.done();
     } catch (error) {
@@ -645,18 +663,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         // render that created it, null on a first sign-in, which saved an
         // empty pubkey and so no shared session at all.
         const pubkey = await signer.getPublicKey();
-        await performBackendAuth(signer, { signIn: attempt });
+        await performBackendAuth(signer, { signIn: attempt }, { method: 'nip46', bunkerUrl });
+        savePairing(bunkerUrl, pubkey, signer);
         signedInWithoutSignerSession(config.signerUrl);
-
-        // Save bunker URL to shared session
-        saveSharedSession(
-          {
-            method: 'nip46',
-            pubkey,
-            bunkerUrl,
-          },
-          { signIn: attempt },
-        );
         attempt.done();
       } catch (error) {
         attempt.abandon();
@@ -782,6 +791,22 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     },
     [config.apiBase, getAuthHeaders, clearAuth, refreshToken]
   );
+
+  // A sign-out in another app, or in another tab of this one, while this page is
+  // open. The signer was asked there; here only this page signs out.
+  useEffect(() => {
+    if (!token) return;
+    return onSignedOutElsewhere(
+      () => {
+        const held = localStorage.getItem('access_token');
+        return held ? tokenSavedAt(held) : null;
+      },
+      () => {
+        blockSignIn();
+        dropToken();
+      },
+    );
+  }, [token, blockSignIn, dropToken]);
 
   // ==========================================
   // Initialization
@@ -911,7 +936,11 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     // The restore or sign-in that made this connection, from its beginning. One
     // from anywhere else (a key switch) counts as a restore beginning now.
     const origin = originOfConnection(ssoSigner) ?? { restore: beginRestore() };
-    performBackendAuth(ssoSigner, origin).catch(() => {
+    const { method, keys, pubkey } = authStateRef.current ?? {};
+    performBackendAuth(ssoSigner, origin, {
+      method: method ?? 'nip46',
+      bunkerUrl: method === 'nip46' ? activeBunkerUrl(keys, pubkey) : undefined,
+    }).catch(() => {
       // Allow a retry on a later change (e.g. manual re-attempt), but not with
       // a signer the user has signed out of.
       if (signOutCountRef.current === signOuts) exchangedSignerRef.current = null;

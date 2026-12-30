@@ -11,6 +11,7 @@
  * sign-in has replaced that session (password, passkey, Lightning). Signing in
  * with an extension or a bunker does neither.
  */
+import { forgetPairing } from './bunkerPairing.js';
 import { clearSharedSession, clearSignedOut, isSignedOut, markSignedOut, noteSignOut } from './session.js';
 
 /** How long a sign-out waits for the signer. The request itself carries on. */
@@ -155,6 +156,7 @@ export async function endSignerSession(signerUrl: string): Promise<boolean> {
   quietly(markSignedOut);
   const marked = signOutUnconfirmed();
   quietly(clearSharedSession);
+  forgetPairing();
   quietly(() => sessionStorage.setItem(ASKED_KEY, '1'));
   for (const fn of signOutListeners) quietly(fn);
 
