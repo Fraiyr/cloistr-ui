@@ -40,7 +40,7 @@ const themes = {
 
 const backgrounds = ['cloistr-bg', 'cloistr-bg-elevated'];
 
-describe.each(['success', 'warning', 'error'])('--cloistr-%s-text', (status) => {
+describe.each(['success', 'warning', 'error', 'info'])('--cloistr-%s-text', (status) => {
   for (const [theme, body] of Object.entries(themes)) {
     it(`reaches 4.5:1 on every background in ${theme}`, () => {
       const fg = token(body, `cloistr-${status}-text`);
@@ -50,5 +50,34 @@ describe.each(['success', 'warning', 'error'])('--cloistr-%s-text', (status) => 
         expect(contrast(fg!, bgHex), `${fg} on ${bg} ${bgHex}`).toBeGreaterThanOrEqual(4.5);
       }
     });
+  }
+});
+
+// A selected tile or button has the hover background, where the pale brand
+// colour was 2.16:1 in light mode (Sanctuary's Apps menu).
+describe('--cloistr-primary-text-strong', () => {
+  it.each(Object.entries(themes))('reaches 4.5:1 on every background, hover included, in %s', (_theme, body) => {
+    const fg = token(body, 'cloistr-primary-text-strong')!;
+    for (const bg of [...backgrounds, 'cloistr-bg-hover']) {
+      const bgHex = token(body, bg) ?? token(themes.dark, bg)!;
+      expect(contrast(fg, bgHex), `${fg} on ${bg} ${bgHex}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('no component uses a fill colour as text', () => {
+    const components = readFileSync(resolve(__dirname, './components.css'), 'utf8');
+    expect(components.match(/^\s*color: var\(--cloistr-(primary-light|info|success|warning|error)[,)].*$/gm) ?? []).toEqual([]);
+  });
+});
+
+it('info text is readable on a badge tinted with the info colour', () => {
+  for (const [theme, body] of Object.entries(themes)) {
+    const bg = token(body, 'cloistr-bg-elevated') ?? token(themes.dark, 'cloistr-bg-elevated')!;
+    const info = token(themes.dark, 'cloistr-info')!;
+    const tint = `#${[1, 3, 5]
+      .map((i) => Math.round(parseInt(info.slice(i, i + 2), 16) * 0.2 + parseInt(bg.slice(i, i + 2), 16) * 0.8))
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')}`;
+    expect(contrast(token(body, 'cloistr-info-text')!, tint), theme).toBeGreaterThanOrEqual(4.5);
   }
 });

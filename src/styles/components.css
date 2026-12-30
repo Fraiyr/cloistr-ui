@@ -475,7 +475,7 @@
 }
 
 .cloistr-login-more-toggle:hover:not(:disabled) {
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 .cloistr-login-more-toggle:disabled {
@@ -532,7 +532,7 @@
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid var(--cloistr-error);
   border-radius: var(--cloistr-radius-md);
-  color: var(--cloistr-error);
+  color: var(--cloistr-error-text);
   font-size: 0.875rem;
   margin-bottom: var(--cloistr-space-md);
 }
@@ -652,7 +652,7 @@
 }
 
 .cloistr-user-menu-logout {
-  color: var(--cloistr-error);
+  color: var(--cloistr-error-text);
   border-top: 1px solid var(--cloistr-border);
 }
 
@@ -702,7 +702,7 @@
 }
 
 .cloistr-user-menu-account-item--active {
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
   font-weight: 500;
 }
 
@@ -717,7 +717,7 @@
 
 .cloistr-user-menu-account-check {
   flex-shrink: 0;
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
   font-size: 0.875rem;
 }
 
@@ -727,7 +727,7 @@
 }
 
 .cloistr-user-menu-account-add:not(:disabled):hover {
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 .cloistr-user-menu-account-add:disabled {
@@ -777,13 +777,13 @@
 /* Active pin: full opacity, tinted */
 .cloistr-user-menu-account-pin--active {
   opacity: 1;
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 /* "Pinned to this tab" badge in the Accounts section label */
 .cloistr-user-menu-pin-badge {
   font-weight: 400;
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
   font-size: 0.625rem;
   text-transform: none;
   letter-spacing: 0;
@@ -819,7 +819,7 @@
 
 .cloistr-apps-trigger[aria-expanded="true"] {
   background: var(--cloistr-bg-hover);
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 /*
@@ -864,7 +864,7 @@
 
 .cloistr-apps-tile--active {
   background: var(--cloistr-bg-hover);
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 .cloistr-apps-tile-icon {
@@ -892,7 +892,7 @@
 }
 
 .cloistr-apps-tile--active .cloistr-apps-tile-name {
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 /* Appearance section */
@@ -945,8 +945,8 @@
 .cloistr-apps-theme-btn--active,
 .cloistr-apps-theme-btn--active:hover {
   background: var(--cloistr-bg-hover);
-  border-color: var(--cloistr-primary-light);
-  color: var(--cloistr-primary-light);
+  border-color: var(--cloistr-primary-text-strong);
+  color: var(--cloistr-primary-text-strong);
 }
 
 /* Legacy aliases kept for backward compat (consumers referencing old class names) */
@@ -1015,7 +1015,7 @@
 
 .cloistr-service-menu-item.active {
   background: var(--cloistr-bg-hover);
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 /* ============================================
@@ -1160,7 +1160,7 @@
 }
 
 .cloistr-toast-success .cloistr-toast-icon {
-  color: var(--cloistr-success, #22c55e);
+  color: var(--cloistr-success-text);
 }
 
 .cloistr-toast-error {
@@ -1168,7 +1168,7 @@
 }
 
 .cloistr-toast-error .cloistr-toast-icon {
-  color: var(--cloistr-error);
+  color: var(--cloistr-error-text);
 }
 
 .cloistr-toast-warning {
@@ -1176,7 +1176,7 @@
 }
 
 .cloistr-toast-warning .cloistr-toast-icon {
-  color: var(--cloistr-warning, #f59e0b);
+  color: var(--cloistr-warning-text);
 }
 
 .cloistr-toast-info {
@@ -1184,7 +1184,7 @@
 }
 
 .cloistr-toast-info .cloistr-toast-icon {
-  color: var(--cloistr-info, #3b82f6);
+  color: var(--cloistr-info-text);
 }
 
 /* ============================================
@@ -1432,7 +1432,7 @@
   margin: 0;
   padding: var(--cloistr-space-sm);
   font-size: 0.75rem;
-  color: var(--cloistr-success);
+  color: var(--cloistr-success-text);
   background: rgba(34, 197, 94, 0.1);
   border-radius: var(--cloistr-radius-sm);
   text-align: center;
@@ -1463,7 +1463,7 @@
 }
 
 .cloistr-lightning-open {
-  color: var(--cloistr-primary-light);
+  color: var(--cloistr-primary-text-strong);
 }
 
 /* ==========================================================================
@@ -1959,7 +1959,7 @@
 }
 
 .cloistr-context-menu-item--danger {
-  color: var(--cloistr-error);
+  color: var(--cloistr-error-text);
 }
 
 .cloistr-context-menu-item--danger:hover {
