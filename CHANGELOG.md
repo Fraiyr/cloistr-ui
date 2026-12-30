@@ -3,7 +3,8 @@
 ## 0.58.3
 
 - Fix: `BackendAuthProvider`: when someone else signs in to Cloistr, a token that another tab had renewed for the first person is deleted too. It stayed in storage and opened their account on the next visit.
-- Fix: a new sign-in counts as later than the last sign-out even if that was stamped by a page whose clock ran ahead.
+- Fix: sign-ins and sign-outs count in the order they happen, also after a sign-out stamped by a page whose clock ran ahead. For up to a minute a new sign-in could be refused or ended by the sign-out before it.
+- Fix: `BackendAuthProvider.apiCall` no longer sends a refused request again with the token of someone else who has signed in to the same app in another tab. The call fails instead.
 - Fix: readable text in light mode for the active tile and theme button in the Apps menu, the selected account and pin in the user menu, links in the Sign In dialog, and text and icons in a status colour (error messages, toasts, destructive menu items). They used the pale brand or status colour (as low as 2.16:1; now at least 4.5:1). Dark mode keeps its purple.
 - Feature: `--cloistr-info-text`, the info colour for text, beside the success, warning and error ones, and `--cloistr-primary-text-strong`, brand-coloured text that is readable on `--cloistr-bg-hover` too.
 

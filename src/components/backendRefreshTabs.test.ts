@@ -100,7 +100,7 @@ beforeEach(() => {
   localStorage.setItem('user_pubkey', PK);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const token = new Headers(init?.headers).get('Authorization')?.replace('Bearer ', '') ?? '';
-    if (url.endsWith('/auth/token-info')) return token === valid ? json(200, { user: { pubkey: PK } }) : json(401);
+    if (url.endsWith('/auth/token-info')) return token === valid ? json(200, { user: { pubkey: localStorage.getItem('user_pubkey') } }) : json(401);
     if (url.endsWith('/auth/refresh')) {
       refreshes.push(token);
       if (refreshReply) return refreshReply(token);
@@ -207,6 +207,47 @@ describe('apiCall and 403', () => {
     dataReply = () => json(403, { action: 'login_required' });
     await call();
     expect(tabs[0].ctx.isAuthenticated()).toBe(false);
+  });
+
+  describe('someone else signed in to the same app in another tab', () => {
+    const OTHER = 'cd'.repeat(32);
+    let sentAs: string[];
+    const otherSignsIn = () => {
+      valid = 'TOKEN-OF-SOMEONE-ELSE';
+      localStorage.setItem('access_token', 'TOKEN-OF-SOMEONE-ELSE');
+      localStorage.setItem('user_pubkey', OTHER);
+    };
+    beforeEach(() => {
+      sentAs = [];
+    });
+
+    it('before the request was refused: it is not sent again as them', async () => {
+      await openTab();
+      dataReply = (token) => {
+        sentAs.push(token);
+        otherSignsIn();
+        return json(401);
+      };
+      await call();
+      expect(sentAs).toEqual(['T1']);
+      expect(result).toMatch(/someone else/i);
+      expect(localStorage.getItem('access_token')).toBe('TOKEN-OF-SOMEONE-ELSE');
+    });
+
+    it('while the token was being renewed: the same', async () => {
+      await openTab();
+      dataReply = (token) => {
+        sentAs.push(token);
+        return json(401);
+      };
+      refreshReply = async () => {
+        otherSignsIn();
+        return json(401);
+      };
+      await call();
+      expect(sentAs).toEqual(['T1']);
+      expect(localStorage.getItem('access_token')).toBe('TOKEN-OF-SOMEONE-ELSE');
+    });
   });
 
   it('a lasting 401 still signs out', async () => {

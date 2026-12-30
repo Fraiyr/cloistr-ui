@@ -343,6 +343,14 @@ function signOutUnconfirmedHere(): boolean {
 let lastTick = 0;
 const now = (): number => (lastTick = Math.max(Date.now(), lastTick));
 const tick = (): number => (lastTick = Math.max(Date.now(), lastTick + 1));
+/**
+ * What begins now is later than any sign-out this page can see, also one
+ * stamped by a clock that ran ahead: otherwise a new sign-in would be refused,
+ * or ended, by the sign-out before it.
+ */
+const catchUp = (): void => {
+  lastTick = Math.max(lastTick, signedOutAt());
+};
 
 /** A restore under way: pass it to saveSharedSession as `{ restore: token }`. */
 export interface RestoreToken {
@@ -420,6 +428,7 @@ function readSharedSessionQuietly(): SharedSession | null {
 
 /** Call as a restore or reconnect begins, before anything is awaited. */
 export function beginRestore(): RestoreToken {
+  catchUp();
   return { at: now(), marked: signOutUnconfirmedHere(), held: readSharedSessionQuietly() };
 }
 
@@ -461,6 +470,7 @@ const attempts = new WeakMap<SignInAttempt, { at: number; abandoned: boolean }>(
  * A save that passes no attempt is treated as a restore.
  */
 export function beginSignIn(): SignInAttempt {
+  catchUp();
   const state = { at: tick(), abandoned: false };
   let settled = false;
   const attempt: SignInAttempt = {
@@ -515,7 +525,9 @@ export function signedOutAt(): number {
 
 /** Record a sign-out for every tab and app. Called by endSignerSession. */
 export function noteSignOut(): void {
-  signedOutHereAt = tick();
+  // Later than a token saved since the last sign-out, which counts as one after
+  // it (lib/tokenAge.ts), so two after it.
+  signedOutHereAt = lastTick = Math.max(tick(), signedOutAt() + 2);
   if (!isBrowser()) return;
   try {
     document.cookie = buildCookieWithMaxAge(
