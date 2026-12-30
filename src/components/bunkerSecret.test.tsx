@@ -30,6 +30,9 @@ const SECRET = 'deadbeefcafe0123deadbeefcafe0123';
 const CLEAN = `bunker://${PK}?relay=wss%3A%2F%2Frelay.test`;
 const LINK = `${CLEAN}&secret=${SECRET}`;
 
+/** What the signer answers a connect with, when it says no. */
+let refusal: string | null = null;
+
 /** A relay with the signer for `sk` listening on it. */
 class SignerSocket {
   static OPEN = 1;
@@ -45,16 +48,13 @@ class SignerSocket {
     const [type, event] = JSON.parse(raw) as [string, Event];
     if (type !== 'EVENT') return;
     const req = JSON.parse(nip04.decrypt(sk, event.pubkey, event.content)) as { id: string; method: string; params: string[] };
-    const result =
-      req.method === 'get_public_key' ? PK
-      : req.method === 'sign_event' ? JSON.stringify(finalizeEvent(JSON.parse(req.params[0]), sk))
-      : 'ack';
+    const answer = req.method === 'connect' && refusal ? { error: refusal } : { result: resultOf(req) };
     const reply = finalizeEvent(
       {
         kind: 24133,
         created_at: Math.floor(Date.now() / 1000),
         tags: [['p', event.pubkey]],
-        content: nip04.encrypt(sk, event.pubkey, JSON.stringify({ id: req.id, result })),
+        content: nip04.encrypt(sk, event.pubkey, JSON.stringify({ id: req.id, ...answer })),
       },
       sk,
     );
@@ -63,6 +63,11 @@ class SignerSocket {
   close() {}
   addEventListener() {}
   removeEventListener() {}
+}
+function resultOf(req: { method: string; params: string[] }): string {
+  if (req.method === 'get_public_key') return PK;
+  if (req.method === 'sign_event') return JSON.stringify(finalizeEvent(JSON.parse(req.params[0]), sk));
+  return 'ack';
 }
 
 const soon = <T,>(check: () => T) => vi.waitFor(check, { timeout: 4000, interval: 10 });
@@ -86,7 +91,7 @@ function render(node: Parameters<Root['render']>[0]) {
 }
 const shared = () => h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: h(Page) });
 
-async function signInWithLink() {
+async function submitLink() {
   const button = (text: string) =>
     soon(() => {
       const b = [...document.querySelectorAll('.cloistr-modal button')].find((e) => e.textContent?.trim() === text);
@@ -104,11 +109,15 @@ async function signInWithLink() {
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 50));
   input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+}
+async function signInWithLink() {
+  await submitLink();
   await soon(() => expect(page.authState.isConnected).toBe(true));
 }
 
 beforeAll(() => jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' }));
 beforeEach(() => {
+  refusal = null;
   document.cookie.split(';').forEach((c) => {
     const n = c.split('=')[0].trim();
     if (n) document.cookie = `${n}=; domain=.cloistr.xyz; path=/; max-age=0`;
@@ -177,6 +186,39 @@ describe('signing in with a bunker link that carries a secret', () => {
     await soon(() => expect(page.authState.isConnected).toBe(false));
     await page.connectNip46({ bunkerUrl: stored });
     await soon(() => expect(page.authState.pubkey).toBe(PK));
+  });
+});
+
+describe('a bunker link the signer refuses', () => {
+  const dialog = () => document.querySelector('.cloistr-modal')?.textContent ?? '(closed)';
+
+  it('keeps the dialog open and says so plainly; a new link then works', async () => {
+    refusal = 'unauthorized';
+    render(shared());
+    await submitLink();
+    await soon(() => expect(dialog()).toContain('Your signer refused this link. It may be used or expired; make a new one.'));
+    expect(dialog()).not.toContain('unauthorized');
+    expect(page.authState.isConnected).toBe(false);
+    expect(session.getSharedSession()).toBeNull();
+
+    // Twice in a row, with the same words from the signer: still not "it worked".
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(dialog()).toContain('Your signer refused this link');
+
+    refusal = null;
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await soon(() => expect(page.authState.isConnected).toBe(true));
+    await soon(() => expect(dialog()).toBe('(closed)'));
+    expect(session.getSharedSession()?.pubkey).toBe(PK);
+  });
+
+  it('any other failure keeps its own words', async () => {
+    refusal = 'key locked, sign in to your signer';
+    render(shared());
+    await submitLink();
+    await soon(() => expect(dialog()).toContain('key locked'));
+    expect(dialog()).not.toContain('refused this link');
   });
 });
 

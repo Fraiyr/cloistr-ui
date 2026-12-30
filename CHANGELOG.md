@@ -3,6 +3,7 @@
 ## 0.58.2
 
 - Change: a stored bunker address no longer includes its `secret=` parameter, in the shared cookie or in localStorage; an older stored value is cleaned when an app opens. Signing in and reconnecting work as before. An app that saves the address itself should pass it through the new `withoutBunkerSecret(address)`.
+- Fix: a bunker link the signer refuses says so ("Your signer refused this link. It may be used or expired; make a new one.") and leaves the dialog open.
 
 ## 0.58.1
 

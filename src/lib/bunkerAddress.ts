@@ -29,6 +29,18 @@ function isSecret(name: string): boolean {
   }
 }
 
+/**
+ * Did the signer itself say no, rather than not answer? NIP-46 has no error
+ * codes, so this goes by the words signers use; anything else is not a refusal.
+ */
+export function signerRefused(message: string | null | undefined): boolean {
+  return /unauthori[sz]ed|not (?:authori[sz]ed|allowed)|forbidden|denied|rejected|revoked|expired|invalid secret/i.test(
+    message ?? '',
+  );
+}
+
+export const LINK_REFUSED = 'Your signer refused this link. It may be used or expired; make a new one.';
+
 /** Where @cloistr/auth keeps an address: on its own, or inside a JSON record. */
 const STORED = ['cloistr:auth:bunkerUrl', 'cloistr:auth:keys', 'cloistr_nip46_session'];
 
