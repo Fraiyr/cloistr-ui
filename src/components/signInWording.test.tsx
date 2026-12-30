@@ -161,13 +161,13 @@ describe('initialScreen', () => {
     expect(document.querySelector('.cloistr-modal h2')!.textContent).toBe('Create your account');
   });
 
-  it('left out, the dialog opens on the sign-in choice and keeps its screen across openings, as before', () => {
+  it('left out, every opening starts on the sign-in choice', () => {
     const props = { onClose() {}, signerUrl: SIGNER };
     const root = render(h(LoginModal, { ...props, isOpen: true }));
     expect(document.querySelector('.cloistr-modal h2')!.textContent).toBe('Sign in or create an account');
     act(() => button(document.querySelector('.cloistr-modal')!, 'Create an account').click());
     act(() => root.render(h(AuthProvider, null, h(LoginModal, { ...props, isOpen: false }))));
     act(() => root.render(h(AuthProvider, null, h(LoginModal, { ...props, isOpen: true }))));
-    expect(document.querySelector('.cloistr-modal h2')!.textContent).toBe('Create your account');
+    expect(document.querySelector('.cloistr-modal h2')!.textContent).toBe('Sign in or create an account');
   });
 });

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.58.4
+
+- Fix: every opening of the Sign In dialog starts on its first screen (or `initialScreen`) with empty fields, however it was closed. After a password sign-in and a sign-out on the same page it showed "Connecting your identity..." for good, and after a sign-in with a signer link the old link was still in the field for the next person. It also starts anew when someone else signs in or out in another tab while it is open.
+- Fix: the dialog no longer shows an error left over from an earlier sign-in.
+- Fix: `--cloistr-success-text` is slightly darker in light mode, to be readable on `--cloistr-bg-hover` too (was 4.35:1).
+
 ## 0.58.3
 
 - Fix: `BackendAuthProvider`: when someone else signs in to Cloistr, a token that another tab had renewed for the first person is deleted too. It stayed in storage and opened their account on the next visit.

@@ -38,7 +38,7 @@ const themes = {
   'light (system)': block(':root:not([data-theme="dark"])'),
 };
 
-const backgrounds = ['cloistr-bg', 'cloistr-bg-elevated'];
+const backgrounds = ['cloistr-bg', 'cloistr-bg-elevated', 'cloistr-bg-hover'];
 
 describe.each(['success', 'warning', 'error', 'info'])('--cloistr-%s-text', (status) => {
   for (const [theme, body] of Object.entries(themes)) {
@@ -58,7 +58,7 @@ describe.each(['success', 'warning', 'error', 'info'])('--cloistr-%s-text', (sta
 describe('--cloistr-primary-text-strong', () => {
   it.each(Object.entries(themes))('reaches 4.5:1 on every background, hover included, in %s', (_theme, body) => {
     const fg = token(body, 'cloistr-primary-text-strong')!;
-    for (const bg of [...backgrounds, 'cloistr-bg-hover']) {
+    for (const bg of backgrounds) {
       const bgHex = token(body, bg) ?? token(themes.dark, bg)!;
       expect(contrast(fg, bgHex), `${fg} on ${bg} ${bgHex}`).toBeGreaterThanOrEqual(4.5);
     }
