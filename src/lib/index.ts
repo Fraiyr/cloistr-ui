@@ -91,6 +91,8 @@ export type { OverlayAnchor } from './overlayAnchor.js';
 
 export { shouldFireIdentityChange, useIdentityChange } from './useIdentityChange.js';
 export type { IdentityChangeEvent } from './useIdentityChange.js';
+export { useBeforeIdentityChange, BEFORE_IDENTITY_CHANGE_LIMIT_MS } from './beforeIdentityChange.js';
+export type { IdentityChange, SaveBeforeIdentityChange } from './beforeIdentityChange.js';
 
 export {
   createWriteGateState,

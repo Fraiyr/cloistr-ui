@@ -27,7 +27,7 @@ describe('never auto-invoke a NIP-07 extension', () => {
     // Guarding after the call would prompt first and decide second.
     const block = SRC.slice(SRC.indexOf('const checkCookieSwitch'));
     const guard = block.indexOf("target?.method === 'nip07'");
-    const call = block.indexOf('void setActiveKey(cookiePubkey)');
+    const call = block.indexOf('void switchAfterSaving(');
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(call);
   });

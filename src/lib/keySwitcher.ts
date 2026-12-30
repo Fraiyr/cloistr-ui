@@ -41,6 +41,7 @@ import {
   getSharedSession,
   signInSavedSince,
 } from './session.js';
+import { isSwitchWaiting, switchAfterSaving } from './beforeIdentityChange.js';
 import { bindConnection } from './connectionOrigin.js';
 import { forgetPairing, readPairing } from './bunkerPairing.js';
 import { signerRefused } from './bunkerAddress.js';
@@ -483,6 +484,12 @@ export function useKeySwitcherBootstrap(
 
   // --- cross-tab propagation ---
 
+  // For a switch that waits while the app saves: how things are afterwards.
+  const setActiveKeyRef = useRef(setActiveKey);
+  setActiveKeyRef.current = setActiveKey;
+  const activeRef = useRef<string | null>(null);
+  activeRef.current = authState.isConnected ? authState.activePubkey : null;
+
   useEffect(() => {
     const checkCookieSwitch = () => {
       if (getPinnedPubkey()) return;
@@ -491,7 +498,8 @@ export function useKeySwitcherBootstrap(
         cookiePubkey &&
         authState.activePubkey &&
         cookiePubkey !== authState.activePubkey &&
-        !authState.isSwitching
+        !authState.isSwitching &&
+        !isSwitchWaiting()
       ) {
         // NEVER auto-switch INTO a NIP-07 key.
         //
@@ -513,7 +521,13 @@ export function useKeySwitcherBootstrap(
         const target = authState.keys?.find(k => k.pubkey === cookiePubkey);
         if (target?.method === 'nip07' && authState.method !== 'nip07') return;
 
-        void setActiveKey(cookiePubkey);
+        const from = authState.activePubkey;
+        void switchAfterSaving(
+          { from, to: cookiePubkey },
+          () => setActiveKeyRef.current(cookiePubkey),
+          () =>
+            activeRef.current === from && getActivePubkeyCookie() === cookiePubkey && !getPinnedPubkey(),
+        );
       }
     };
 

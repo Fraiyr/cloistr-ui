@@ -13,6 +13,7 @@
  * BackendAuthProvider so JWT apps get identical multi-identity behaviour.
  */
 
+import { IdentityBoundary } from './IdentityBoundary.js';
 import { getSignerUrl } from '../lib/runtimeConfig.js';
 import { withSignerRetry, SignedOutError } from '../lib/signerRetry.js';
 import { useEffect, useCallback, useRef, createContext, useContext, useMemo, ReactNode, useState} from 'react';
@@ -172,6 +173,15 @@ export interface SharedAuthProviderProps {
    * load. Default: https://signer.cloistr.xyz
    */
   signerUrl?: string;
+  /**
+   * Start the app's content anew when one person replaces another (an account
+   * switch, or a sign-in as someone else), so nothing of the first person stays
+   * on the page. Default false. Save unfinished work with
+   * `useBeforeIdentityChange` first: this throws the page's state away. Caches
+   * and stores outside React, and anything above this provider, are the app's
+   * to clear (`useIdentityChange`).
+   */
+  remountOnIdentityChange?: boolean;
 }
 
 /**
@@ -270,6 +280,7 @@ function SessionSyncInner({
   onAutoConnectComplete,
   signerUrl: signerUrlProp,
   resolveSignerRef,
+  remountOnIdentityChange = false,
 }: SharedAuthProviderProps & {
   resolveSignerRef: React.MutableRefObject<((identity: KeyIdentity) => Promise<SignerInterface>) | undefined>;
 }) {
@@ -634,7 +645,12 @@ function SessionSyncInner({
         // different product from the rest of the suite.
         <AuthRestoreGate />
       ) : (
-        children
+        <IdentityBoundary
+          person={authState.isConnected ? authState.activePubkey : null}
+          remount={remountOnIdentityChange}
+        >
+          {children}
+        </IdentityBoundary>
       )}
       {/* Outside the gate on purpose: a locked key found during the on-load
           restore must be able to ask while the gate is still up. */}
@@ -670,6 +686,7 @@ export function SharedAuthProvider({
   autoConnect = true,
   onAutoConnectComplete,
   signerUrl,
+  remountOnIdentityChange,
 }: SharedAuthProviderProps) {
   // resolveSigner is built inside SessionSyncInner (needs connectViaNostrConnect
   // from the auth context). We hoist it into a stable ref so AuthProvider receives
@@ -697,6 +714,7 @@ export function SharedAuthProvider({
         onAutoConnectComplete={onAutoConnectComplete}
         signerUrl={signerUrl}
         resolveSignerRef={resolveSignerRef}
+        remountOnIdentityChange={remountOnIdentityChange}
       >
         {children}
       </SessionSyncInner>
