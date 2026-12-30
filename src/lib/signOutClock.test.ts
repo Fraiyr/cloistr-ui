@@ -12,6 +12,7 @@ declare const jsdom: { reconfigure(o: { url: string }): void };
 const now = 1_800_000_000_000;
 const PERSON = { method: 'nip07' as const, pubkey: 'ab'.repeat(32) };
 const TOKEN = 'the-token-of-this-sign-in';
+const ELSEWHERE_ADDS = 100;
 
 beforeAll(() => jsdom.reconfigure({ url: 'https://mail.cloistr.xyz/' }));
 beforeEach(() => {
@@ -34,6 +35,22 @@ afterEach(() => {
   }
 });
 
+/** What another page, which knows only the cookie, stamps. This page keeps its own memory. */
+function signOutElsewhere(): number {
+  const cookie = () => Number(/(?:^|; )[^=;]*signed_out_at=(\d+)/.exec(document.cookie)![1]);
+  const last = cookie();
+  const stamp = Math.max(Date.now(), last + ELSEWHERE_ADDS);
+  const name = /(?:^|; )([^=;]*signed_out_at)=/.exec(document.cookie)![1];
+  document.cookie = `${name}=${stamp}; domain=.cloistr.xyz; path=/; secure`;
+  return stamp;
+}
+
+it('a sign-out adds as much to the last stamp as signOutElsewhere() here', () => {
+  const last = session.signedOutAt();
+  session.noteSignOut();
+  expect(session.signedOutAt()).toBe(last + ELSEWHERE_ADDS);
+});
+
 it('the stamp is ahead, as these tests need', () => {
   expect(session.signedOutAt()).toBeGreaterThan(Date.now());
 });
@@ -45,6 +62,15 @@ it('a sign-out after the next sign-in ends it, also in an app that was closed', 
   session.__resetSignOutWatch(); // in another app
   session.noteSignOut();
   expect(session.signedOutAt()).toBeGreaterThan(tokenSavedAt(TOKEN));
+});
+
+it('a sign-out on another page also ends the second attempt to sign in', () => {
+  session.beginSignIn().abandon();
+  const second = session.beginSignIn();
+  expect(session.saveSharedSession(PERSON, { signIn: second })).toBe(true);
+  const stamp = signOutElsewhere();
+  expect(session.signedOutAt()).toBe(stamp);
+  expect(session.checkSharedSave(PERSON, { signIn: second })).toBe('signed-out');
 });
 
 it('signing in is not refused, and the page stays signed in', () => {

@@ -109,6 +109,7 @@ export {
   unsealSession,
   listStaySignedIn,
   revokeAllStaySignedIn,
+  loadStaySignedIn,
   touchSession,
   shouldTouchSession,
   STAY_LABELS,

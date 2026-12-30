@@ -6,6 +6,7 @@ import {
   describeGrant,
   listStaySignedIn,
   revokeAllStaySignedIn,
+  loadStaySignedIn,
   shouldTouchSession,
   STAY_LABELS,
   KEEPALIVE_INTERVAL_MS,
@@ -115,6 +116,44 @@ describe('list and revoke', () => {
     const f = vi.fn(async () => res(200, { revoked: 3 }));
     expect(await revokeAllStaySignedIn('https://s', f)).toBe(3);
     expect(f).toHaveBeenCalledWith('https://s/api/v1/users/stay-signed-in', expect.objectContaining({ method: 'DELETE', credentials: 'include' }));
+  });
+});
+
+describe('requests name the account the page shows', () => {
+  const HEADER = 'X-Cloistr-Account';
+  const named = (init?: RequestInit) => (init?.headers as Record<string, string> | undefined)?.[HEADER];
+  /** A signer where `signedIn` is signed in. `knows`: it allows the header across origins. */
+  const signer = (signedIn: () => string, knows = true) =>
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const account = named(init);
+      if (account && !knows) throw new TypeError('Failed to fetch');
+      if (account && account !== signedIn()) return res(409, { code: 'account_mismatch' });
+      if (url.endsWith('/me')) return res(200, { id: signedIn() });
+      return init?.method === 'DELETE' ? res(200, { revoked: 1 }) : res(200, []);
+    });
+
+  it('ending them does not reach the account of someone who signed in meanwhile', async () => {
+    let who = 'user-a';
+    const f = signer(() => who);
+    const { account } = await loadStaySignedIn('https://s', f);
+    expect(account).toBe('user-a');
+    expect(await revokeAllStaySignedIn('https://s', f, account)).toBe(1);
+    who = 'user-b';
+    await expect(revokeAllStaySignedIn('https://s', f, account)).rejects.toThrow(/someone else/i);
+  });
+
+  it('works as before with a signer that does not know the header', async () => {
+    const f = signer(() => 'user-a', false);
+    const { rows, account } = await loadStaySignedIn('https://s', f);
+    expect(rows).toEqual([]);
+    expect(account).toBeNull();
+    expect(await revokeAllStaySignedIn('https://s', f, account)).toBe(1);
+    expect(f.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([, init]) => named(init))).toEqual([undefined]);
+  });
+
+  it('a signer that cannot be reached, or nobody signed in, is reported', async () => {
+    await expect(loadStaySignedIn('https://s', async () => { throw new TypeError('Failed to fetch'); })).rejects.toThrow();
+    await expect(loadStaySignedIn('https://s', async () => res(401, {}))).rejects.toThrow(/sign in/i);
   });
 });
 

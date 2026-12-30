@@ -163,20 +163,78 @@ export async function unsealSession(
   }
 }
 
+/**
+ * The session cookie is the whole browser's: with it alone, a page left open can
+ * act on an account it is not showing. So a request says which account it is
+ * for (the signer's user ID), and the signer refuses it if that is not who is
+ * signed in.
+ */
+const forAccount = (account?: string | null): { headers?: Record<string, string> } =>
+  account ? { headers: { 'X-Cloistr-Account': account } } : {};
+
+async function refusedForAccount(r: Response): Promise<boolean> {
+  if (r.status !== 409) return false;
+  const b = (await r.json().catch(() => ({}))) as { code?: string };
+  return b.code === 'account_mismatch' || b.code === 'account_required';
+}
+const SOMEONE_ELSE = 'Someone else is signed in to Cloistr now. Reload this page.';
+
+/**
+ * The list, and the account it belongs to, to be named when ending them. The
+ * account is null for a signer that does not know the header: browsers then
+ * block a request that carries it. The list finds that out; the request that
+ * changes something never has to be tried twice.
+ */
+export async function loadStaySignedIn(
+  signerUrl: string,
+  fetchFn: FetchLike = defaultFetch,
+): Promise<{ rows: StaySignedInRow[]; account: string | null }> {
+  let account: string | null = null;
+  try {
+    const r = await fetchFn(`${base(signerUrl)}/me`, { credentials: 'include' });
+    const me = r.ok ? ((await r.json()) as { id?: unknown }) : {};
+    if (typeof me.id === 'string' && me.id) account = me.id;
+  } catch {
+    // The list below reports a signer that cannot be reached.
+  }
+  if (account) {
+    try {
+      return { rows: await listStaySignedIn(signerUrl, fetchFn, account), account };
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e; // an answer, not a blocked request
+    }
+  }
+  return { rows: await listStaySignedIn(signerUrl, fetchFn), account: null };
+}
+
 export async function listStaySignedIn(
   signerUrl: string,
   fetchFn: FetchLike = defaultFetch,
+  account?: string | null,
 ): Promise<StaySignedInRow[]> {
-  const r = await fetchFn(`${base(signerUrl)}/stay-signed-in`, { credentials: 'include' });
+  const r = await fetchFn(`${base(signerUrl)}/stay-signed-in`, { credentials: 'include', ...forAccount(account) });
+  if (await refusedForAccount(r)) throw new Error(SOMEONE_ELSE);
   if (r.status === 401) throw new Error('Sign in to see where you stay signed in');
   if (!r.ok) throw new Error(`Could not load your sign-ins (${r.status})`);
   const rows = (await r.json()) as unknown;
   return Array.isArray(rows) ? (rows as StaySignedInRow[]) : [];
 }
 
-/** Revoke every "stay signed in" seal. The current web sign-in is kept. */
-export async function revokeAllStaySignedIn(signerUrl: string, fetchFn: FetchLike = defaultFetch): Promise<number> {
-  const r = await fetchFn(`${base(signerUrl)}/stay-signed-in`, { method: 'DELETE', credentials: 'include' });
+/**
+ * Revoke every "stay signed in" seal. The current web sign-in is kept.
+ * `account`: whose, from loadStaySignedIn.
+ */
+export async function revokeAllStaySignedIn(
+  signerUrl: string,
+  fetchFn: FetchLike = defaultFetch,
+  account?: string | null,
+): Promise<number> {
+  const r = await fetchFn(`${base(signerUrl)}/stay-signed-in`, {
+    method: 'DELETE',
+    credentials: 'include',
+    ...forAccount(account),
+  });
+  if (await refusedForAccount(r)) throw new Error(SOMEONE_ELSE);
   if (r.status === 401) throw new Error('Sign in to manage where you stay signed in');
   if (!r.ok) throw new Error(`Could not revoke (${r.status})`);
   const b = (await r.json()) as { revoked?: number };

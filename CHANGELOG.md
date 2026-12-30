@@ -4,6 +4,8 @@
 
 - Feature: `useBeforeIdentityChange(save)`: save unfinished work before the page becomes another person's. An account switch, in the header or made in another tab, waits for `save({ from, to })`, at most 2 s. It runs once more as the page changes hands, for what was typed in between, so it must be safe to run twice. Keep the work under `from`, best in `sessionStorage`. It does not run on a sign-out.
 - Feature: `remountOnIdentityChange` on `SharedAuthProvider` and `BackendAuthProvider`, off by default: when one person replaces another, the app's content starts anew, so nothing of the first person stays on the page. Not on a first sign-in, nor when the same person signs in again. **Before turning it on:** save editors with `useBeforeIdentityChange`; close sockets and calls when their component goes; clear on `useIdentityChange` what lives outside React (module caches, stores, IndexedDB) or above the provider (a `QueryClientProvider`); and show a normal "no access" page, since the address stays and may be the first person's document.
+- Fix: `StaySignedInManager` names the account it shows when it ends its sign-ins, so a page left open cannot end those of someone who has signed in since. It needs a signer that knows the `X-Cloistr-Account` header, and works as before with one that does not. An app with its own page: `loadStaySignedIn` returns the list and the account, to pass to `revokeAllStaySignedIn`.
+- Fix: a sign-out in another app also ends a sign-in that took more than one attempt, after a sign-out stamped by a clock that ran ahead.
 
 ## 0.58.4
 

@@ -526,8 +526,8 @@ export function signedOutAt(): number {
 /** Record a sign-out for every tab and app. Called by endSignerSession. */
 export function noteSignOut(): void {
   // Later than a token saved since the last sign-out, which counts as one after
-  // it (lib/tokenAge.ts), so two after it.
-  signedOutHereAt = lastTick = Math.max(tick(), signedOutAt() + 2);
+  // it (lib/tokenAge.ts), and than sign-ins begun since, which count one up each.
+  signedOutHereAt = lastTick = Math.max(tick(), signedOutAt() + 100);
   if (!isBrowser()) return;
   try {
     document.cookie = buildCookieWithMaxAge(
