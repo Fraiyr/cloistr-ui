@@ -336,7 +336,8 @@ async function askByName(named: Named): Promise<boolean> {
  * may be somebody else's: the signer is told whose session to end, the shared
  * session stays, and no other tab signs out unless the signer says that it was
  * this person's. The signer never ends a session that is of none of these keys.
- * Without `account` nobody is named, and it ends the session whosever it is.
+ * Without `account` nobody is named, and it ends the session whosever it is. Both
+ * are hex keys; given an `account` that is none, the signer is not asked at all.
  */
 export async function endSignerSession(
   signerUrl: string,
@@ -349,6 +350,14 @@ export async function endSignerSession(
     ? { signerUrl, keys, shared, stamp: signedOutAt() }
     : null;
   signOuts += 1;
+  if (account && !keys.length) {
+    // Not a hex key (an npub, say). Asking without a name could end somebody
+    // else's session, so only this page signs out, and the person is told.
+    console.warn('[@cloistr/ui] endSignerSession: `account` must be a hex public key. The signer was not asked.');
+    for (const fn of signOutListeners) quietly(fn);
+    drawNotice(NOT_CONFIRMED, removeNotice);
+    return false;
+  }
   const signInsBefore = signIns;
   if (named) {
     keepNamed(named);

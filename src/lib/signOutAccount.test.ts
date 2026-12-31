@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A sign-out on a page left open must not end the session of the next person. */
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { endSignerSession, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signOutUnconfirmed } from './signOut.js';
+import { endSignerSession, onSignOut, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signOutUnconfirmed } from './signOut.js';
 import * as session from './session.js';
 
 declare const jsdom: { reconfigure(o: { url: string }): void };
@@ -85,6 +85,26 @@ it('leaves out what is not a key: the signer refuses the whole request for it', 
   await endSignerSession(SIGNER, A, ['npub1xyz', '', 'ab', B]);
   expect(asked[0].url.searchParams.getAll('account')).toEqual([A, B]);
 });
+
+it.each([['nobody is', false], ['somebody else is', true]])(
+  'an account that is no hex key, %s signed in: the signer is not asked, now or after a page load',
+  async (_what, other) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    if (other) signIn(B);
+    const before = document.cookie;
+    const heard = vi.fn();
+    const stop = onSignOut(heard);
+    expect(await endSignerSession(SIGNER, 'npub1xyz')).toBe(false);
+    stop();
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('did not confirm it');
+    document.body.innerHTML = '';
+    await resumeSignOut(SIGNER);
+    expect([asked.length, holds, document.cookie]).toEqual([0, 'account-a', before]);
+    warn.mockRestore();
+  },
+);
 
 it('without any key it names nobody, and ends the session whosever it is', async () => {
   await endSignerSession(SIGNER);
