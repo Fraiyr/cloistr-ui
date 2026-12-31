@@ -122,6 +122,33 @@ export async function probeSignerSession(
   }
 }
 
+const signerHeld = new Set<string>();
+
+/** The signer's session has been of the account with these keys while this page was open. */
+export function noteSignerKeys(keys: ReadonlyArray<unknown>): void {
+  for (const k of keys as ReadonlyArray<{ id?: string; pubkey?: string }>) {
+    const pubkey = k?.pubkey ?? k?.id;
+    if (pubkey) signerHeld.add(pubkey);
+  }
+}
+/** Not for a key the person uses through their own signer or an extension. */
+export const signerHasHeld = (pubkey: string): boolean => signerHeld.has(pubkey);
+
+/** Test seam. */
+export const __forgetSignerKeys = (): void => signerHeld.clear();
+
+/** Whose session the signer has in this browser now. Null: nobody's, or it does not say. */
+export async function signerSessionPubkey(signerUrl: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${signerUrl}/api/v1/session`, { credentials: 'include' });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { authenticated?: unknown; pubkey?: unknown };
+    return body.authenticated === true && typeof body.pubkey === 'string' && body.pubkey ? body.pubkey : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The signer's key list, or null when nobody is signed in. Probes the session
  * first so a signed-out page never requests /api/v1/keys. Throws
@@ -157,7 +184,9 @@ export async function fetchSignerKeysIfSignedIn(
   if (res.status === 401 || res.status === 403) return null;
   if (!res.ok) throw unreachable(`signer returned ${res.status}`);
   const body = (await res.json()) as unknown;
-  return Array.isArray(body) ? body : ((body as { keys?: unknown[] }).keys ?? []);
+  const keys = Array.isArray(body) ? body : ((body as { keys?: unknown[] }).keys ?? []);
+  noteSignerKeys(keys);
+  return keys;
 }
 
 /** Is the signer API up, and is this browser's session still alive? */

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.59.3
+
+- Fix: a page left open no longer goes on as the first person when somebody else has signed in on the signer's own page. That page does not write the shared cookies, so they still named the first one. Coming back to an open page now asks the signer whose session it has, at most every 5 s; if it is another person's, the page signs out and says "You are signed in as X", with "Reload". Not for an extension or the person's own signer.
+- Fix: another app that repeats a sign-out the signer never confirmed asks about that person by name. It asked without one, which could end the session of somebody who had signed in since. If the mark names nobody (made by an older version), it does not ask; a sign-in clears it.
+- Fix: the menu button on small screens is 44 px in both directions, as the other header buttons and the footer links have been since 0.55.
+- Fix: the "not confirmed" notice also appears when signing out leads to another Cloistr address.
+
 ## 0.59.2
 
 - Fix: our apps give the signer their name and address when they connect. They were "Unnamed app" in the person's list of connected apps. An app that connects by itself can do the same with `appName` and `appUrl`.

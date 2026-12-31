@@ -19,12 +19,14 @@ import {
   type SharedSession,
 } from './session.js';
 import { takeOrigin } from './connectionOrigin.js';
-import { activeBunkerUrl, fetchSignerKeysIfSignedIn } from './signerReauth.js';
+import { activeBunkerUrl, fetchSignerKeysIfSignedIn, signerHasHeld, signerSessionPubkey } from './signerReauth.js';
 import { forgetPairing, savePairing } from './bunkerPairing.js';
 import { whenSessionMayHaveChanged } from './signedOutElsewhere.js';
 
 /** Someone else's page must not stay open long for a signer that does not answer. */
 const KEYS_LIMIT_MS = 5_000;
+/** At most this often the signer is asked whose session it has. */
+const ASK_SIGNER_EVERY_MS = 5_000;
 
 interface Good {
   identity: KeyIdentity;
@@ -39,6 +41,11 @@ export function useConnectionGuard(opts: {
   signerUrl: string;
   /** Who the app shows without a connection (BackendAuthProvider's own token). */
   account?: string | null;
+  /**
+   * The signer's session is somebody else's now, though the shared one still names
+   * this person: this page has just let go, and `account` can be offered.
+   */
+  onSomeoneElseAtSigner?: (account: { pubkey: string; name?: string }) => void;
   /** Someone signed out, or in as someone else, in another tab: this page has just let go. */
   onSignedOutElsewhere?: () => void;
 }): {
@@ -51,6 +58,8 @@ export function useConnectionGuard(opts: {
   const own = opts.ownsSharedSession;
   const signedOutElsewhere = useRef(opts.onSignedOutElsewhere);
   signedOutElsewhere.current = opts.onSignedOutElsewhere;
+  const someoneElseAtSigner = useRef(opts.onSomeoneElseAtSigner);
+  someoneElseAtSigner.current = opts.onSomeoneElseAtSigner;
 
   const before = useRef({ connected: authState?.isConnected ?? false, signer, pubkey: authState?.pubkey });
   const good = useRef<Good | null>(null);
@@ -163,11 +172,33 @@ export function useConnectionGuard(opts: {
         }
       });
     };
+    // The signer's own page signs people in without writing the shared cookies. So
+    // whenever someone comes back to this page, ask whose session the signer has.
+    let askedSignerAt = 0;
+    const lookAtSigner = () => {
+      const now = Date.now();
+      if (stopped || document.visibilityState === 'hidden' || now - askedSignerAt < ASK_SIGNER_EVERY_MS) return;
+      if (!signerHasHeld(me) || !restsOnSigner(me, keys)) return;
+      askedSignerAt = now;
+      void signerSessionPubkey(signerUrl).then(async (holder) => {
+        if (stopped || !holder || holder === me || keys?.some((k) => k.pubkey === holder)) return;
+        // It may be a key of the same person that this page does not know.
+        const list = await keysOfThisBrowser(signerUrl);
+        if (stopped || !list.length || list.some((k) => k.pubkey === me)) return;
+        letGo();
+        someoneElseAtSigner.current?.({ pubkey: holder, name: list.find((k) => k.pubkey === holder)?.name });
+      });
+    };
+    window.addEventListener('focus', lookAtSigner);
+    document.addEventListener('visibilitychange', lookAtSigner);
+
     if (alone) look(); // it may have happened while the app was closed
     const stop = whenSessionMayHaveChanged(look);
     return () => {
       stopped = true;
       stop();
+      window.removeEventListener('focus', lookAtSigner);
+      document.removeEventListener('visibilitychange', lookAtSigner);
     };
   }, [isConnected, me, keys, signerUrl]);
 
@@ -188,6 +219,16 @@ async function keysOfThisBrowser(signerUrl: string): Promise<KeyIdentity[]> {
     method: 'nip46' as const,
     name: k.name,
   }));
+}
+
+/** Is the shared session this person's, and one that lives at the Cloistr signer? */
+function restsOnSigner(me: string, keys: KeyIdentity[] | undefined): boolean {
+  try {
+    const s = getSharedSession();
+    return s?.method === 'nip46' && !s.bunkerUrl && (s.pubkey === me || !!keys?.some((k) => k.pubkey === s.pubkey));
+  } catch {
+    return false;
+  }
 }
 
 function sharedPubkey(): string | null {

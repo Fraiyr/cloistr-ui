@@ -47,6 +47,7 @@ vi.mock('./session.js', () => ({
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   isSignedOut: () => false,
+  signedOutWhose: () => null,
   clearSignedOut: () => {},
   isCloistrDomain: () => true,
   getActivePubkeyCookie: () => null,
@@ -60,6 +61,7 @@ vi.mock('./signerReauth.js', async (orig) => ({
   wrapSignerWithReauth: vi.fn(),
   probeSignerApi: vi.fn().mockResolvedValue(true),
   isKeyLockedError: () => false,
+  noteSignerKeys: () => {},
   cloistrKeyIdFor: vi.fn(),
   KEY_LOCKED: 'KEY_LOCKED',
 }));

@@ -28,7 +28,7 @@ import { useNostrAuth, connectNip07, connectNip46, isNip07Supported } from '../a
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import { startNostrConnect } from '@cloistr/auth';
 import type { NostrConnectSession } from '@cloistr/auth';
-import { wrapSignerWithReauth, probeSignerApi, fetchSignerKeysIfSignedIn, isKeyLockedError, cloistrKeyIdFor, KEY_LOCKED } from './signerReauth.js';
+import { noteSignerKeys, wrapSignerWithReauth, probeSignerApi, fetchSignerKeysIfSignedIn, isKeyLockedError, cloistrKeyIdFor, KEY_LOCKED } from './signerReauth.js';
 import { unsealSession } from './staySignedIn.js';
 import {
   getActivePubkeyCookie,
@@ -334,6 +334,7 @@ export function useKeySwitcherBootstrap(
         if (!res.ok) return null;
         const body = (await res.json()) as unknown;
         const keys = Array.isArray(body) ? (body as SignerKey[]) : (((body as { keys?: SignerKey[] }).keys) ?? []);
+        noteSignerKeys(keys);
         const keyId = cloistrKeyIdFor(keys, pubkey);
         return keyId ? wrapForKey(signer, keyId, pubkey) : null;
       } catch {

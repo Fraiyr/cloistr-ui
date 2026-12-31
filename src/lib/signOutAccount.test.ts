@@ -398,6 +398,89 @@ it('"Try again" after a page load leaves someone who signed in since alone', asy
   expect([holds, shared(), bIsSignedIn()]).toEqual([null, B, true]);
 });
 
+describe('an unconfirmed sign-out, seen from another app', () => {
+  const alert = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+  /** Another host: the same cookies, and nothing else of this tab. */
+  const otherApp = () => {
+    document.body.innerHTML = '';
+    sessionStorage.clear();
+    session.__resetSignOutWatch();
+    return resumeSignOut(SIGNER);
+  };
+  let works: typeof fetch;
+  const unconfirmed = async (...args: [account?: string, keys?: string[]]) => {
+    works = globalThis.fetch;
+    answersNothing();
+    await endSignerSession(SIGNER, ...args);
+  };
+
+  it('asks by the name in the mark, and leaves someone who has signed in since alone', async () => {
+    signIn(A);
+    await unconfirmed(A, [A, B]);
+    vi.stubGlobal('fetch', works);
+    holds = 'account-b';
+    await otherApp();
+    expect(asked.map((a) => a.url.searchParams.getAll('account'))).toEqual([[A]]);
+    expect([holds, signOutUnconfirmed()]).toEqual(['account-b', false]);
+  });
+
+  it('a sign-out by an app that does not say whose: the mark names who was signed in', async () => {
+    signIn(A);
+    await unconfirmed();
+    vi.stubGlobal('fetch', works);
+    await otherApp();
+    expect(asked[0].url.searchParams.getAll('account')).toEqual([A]);
+    expect(holds).toBeNull();
+  });
+
+  it('a mark that names nobody: the signer is not asked, and no app restores a session', async () => {
+    document.cookie = 'cloistr_signed_out=1; domain=.cloistr.xyz; path=/; secure'; // before 0.59.3
+    await otherApp();
+    expect([asked.length, signOutUnconfirmed(), holds]).toEqual([0, true, 'account-a']);
+  });
+
+  it("another person's later sign-out in another tab: asked for that one, not for this tab's", async () => {
+    signIn(A);
+    await unconfirmed(A);
+    session.markSignedOut(B);
+    vi.stubGlobal('fetch', works);
+    await resumeSignOut(SIGNER);
+    expect(asked[0].url.searchParams.getAll('account')).toEqual([B]);
+  });
+
+  it('sent there by the sign-out itself: the notice is shown if the signer still does not confirm', async () => {
+    signIn(A);
+    await unconfirmed(A);
+    await otherApp();
+    expect(alert()).toContain('did not confirm it');
+  });
+
+  it('confirmed there: no notice', async () => {
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', works);
+    await otherApp();
+    expect(alert()).toBeNull();
+  });
+
+  it('opened later, it says nothing', async () => {
+    signIn(A);
+    await unconfirmed(A);
+    document.cookie = `cloistr_signed_out_at=${Date.now() - 31_000}; domain=.cloistr.xyz; path=/; secure`;
+    await otherApp();
+    expect(alert()).toBeNull();
+    expect(signOutUnconfirmed()).toBe(true);
+  });
+
+  it('dismissed in the tab: not shown again there', async () => {
+    signIn(A);
+    await unconfirmed(A);
+    alertButton('Dismiss').click();
+    await resumeSignOut(SIGNER);
+    expect(alert()).toBeNull();
+  });
+});
+
 it('an answer that names a key nobody asked about signs nobody else out', async () => {
   signIn(B);
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ account: B })));

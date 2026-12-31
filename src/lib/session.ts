@@ -295,10 +295,20 @@ export function clearSharedSessionWrittenHere(): void {
  * began while the old version was live. A script-set cookie on the parent
  * domain cannot be cleared from the server, so a new name is the only reset.
  */
-export function markSignedOut(): void {
+export function markSignedOut(whose?: string | null): void {
   if (!isBrowser()) return;
   // As long as a browser allows: it must outlive the signer's session.
-  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT, '1', SESSION_TTL_OPTIONS.never);
+  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT, whose || '1', SESSION_TTL_OPTIONS.never);
+}
+
+/**
+ * The key of the person whose sign-out is not confirmed, so that another app can
+ * ask about that person's session and nobody else's. Null if the mark names
+ * nobody: a version before 0.59.3 made it, or an app that did not say.
+ */
+export function signedOutWhose(): string | null {
+  const mark = getCookie(getCookieKeys().SIGNED_OUT);
+  return mark && /^[0-9a-f]{64}$/i.test(mark) ? mark : null;
 }
 
 export function isSignedOut(): boolean {

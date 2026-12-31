@@ -28,6 +28,8 @@ export interface ContinuedSignedOut {
   reset: () => void;
   /** Asked before the page is connected as `account`. True: do not. */
   hold: (account: HeldAccount) => boolean;
+  /** Say who is signed in, on a page that has just let go of somebody else. */
+  offer: (account: HeldAccount) => void;
   /** Who was held, for the notice. */
   held: HeldAccount | null;
   dismiss: () => void;
@@ -76,7 +78,7 @@ export function useContinuedSignedOut(): ContinuedSignedOut {
   }, []);
   const dismiss = useCallback(() => setHeld(null), []);
   return useMemo(
-    () => ({ chosen, choose, chooseOnUse, reset, hold, held, dismiss }),
+    () => ({ chosen, choose, chooseOnUse, reset, hold, offer: setHeld, held, dismiss }),
     [chosen, choose, chooseOnUse, reset, hold, held, dismiss],
   );
 }

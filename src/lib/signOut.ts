@@ -20,6 +20,7 @@ import {
   markSignedOut,
   noteSignOut,
   signedOutAt,
+  signedOutWhose,
   type SharedSession,
 } from './session.js';
 
@@ -35,6 +36,9 @@ const ASKED_KEY = 'cloistr:signout:asked';
 const NAMED_KEY = 'cloistr:signout:named';
 /** The keys of the person whose sign-out the signer has not confirmed. */
 const KEYS_KEY = 'cloistr:signout:keys';
+
+/** A sign-out this recent is what brought the person to the page. */
+const JUST_NOW_MS = 30_000;
 
 /** How long a sign-in waits for a sign-out under way. */
 export const SIGN_IN_WAIT_MS = 8_000;
@@ -165,8 +169,12 @@ export async function resumeSignOut(signerUrl: string): Promise<void> {
   resumeSignOutNotice();
   const leftWaiting = quietly(() => sessionStorage.getItem(ASKED_KEY));
   const signInsBefore = signIns;
+  // On sign-out some apps send people to another Cloistr address. That page has
+  // nothing of this tab's to go by, only when the shared mark was made.
+  const justNow = () => Math.abs(Date.now() - (quietly(signedOutAt) ?? 0)) < JUST_NOW_MS;
+  const arrived = !leftWaiting && !quietly(() => sessionStorage.getItem(KEYS_KEY)) && signOutUnconfirmed() && justNow();
   const answer = await askAgain(signerUrl, unconfirmedKeys());
-  if (!leftWaiting) return;
+  if (!leftWaiting && !arrived) return;
   quietly(() => sessionStorage.removeItem(ASKED_KEY));
   if (signIns !== signInsBefore) return;
   if (!answer) showNotice(signerUrl);
@@ -363,7 +371,8 @@ export async function endSignerSession(
     keepNamed(named);
   } else {
     quietly(noteSignOut);
-    quietly(markSignedOut);
+    // By the shown key, else by the one that was signed in.
+    quietly(() => markSignedOut(keys[0] ?? shared?.pubkey));
     stampedHere = signedOutAt();
   }
   const marked = !named && signOutUnconfirmed();
@@ -404,16 +413,23 @@ export function retrySignOut(signerUrl: string): Promise<boolean> {
   return askAgain(signerUrl, unconfirmedKeys()).then(Boolean);
 }
 
-/** Whose sign-out it was, if it was made in this tab. */
+/** Whose sign-out it was: all their keys if it was made in this tab, else the one in the shared mark. */
 function unconfirmedKeys(): string[] {
   const keys = quietly(() => JSON.parse(sessionStorage.getItem(KEYS_KEY) ?? '[]') as unknown);
-  return Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
+  const here = Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
+  const marked = quietly(signedOutWhose);
+  // Another person's sign-out, in another tab, may have come after this tab's.
+  if (here.length && (!marked || here.includes(marked))) return here;
+  return marked ? [marked] : [];
 }
 
 function askAgain(signerUrl: string, keys: readonly string[]): Promise<Answer> {
   if (!signOutUnconfirmed()) return Promise.resolve('done');
   if (retrying) return retrying;
-  quietly(markSignedOut); // some browsers drop script-set cookies after a week
+  // Without a name it could end the session of somebody who has signed in since.
+  // The mark stays: no app restores a session by itself, and a sign-in clears it.
+  if (!keys.length) return Promise.resolve(false);
+  quietly(() => markSignedOut(quietly(signedOutWhose) ?? keys[0])); // some browsers drop script-set cookies after a week
   const asked: Asked = { at: Date.now(), ignored: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<false>((resolve) => {

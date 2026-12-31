@@ -16,6 +16,7 @@ import { useNostrAuth } from '../auth/index.js';
 import { SharedAuthProvider } from './SharedAuthProvider.js';
 import { BackendAuthProvider, useBackendAuth } from './BackendAuthProvider.js';
 import { UserMenu } from './UserMenu.js';
+import { __forgetSignerKeys, noteSignerKeys } from '../lib/signerReauth.js';
 import * as session from '../lib/session.js';
 import { claimConnection } from '../lib/connectionOrigin.js';
 import { onSignedOutElsewhere } from '../lib/signedOutElsewhere.js';
@@ -515,5 +516,99 @@ describe('a sign-in names the address it is posted to', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe(address);
     expect(posts[0].tags).toEqual([['u', address], ['method', 'POST'], ['challenge', 'c'], ['nonce', 'n']]);
+  });
+});
+
+// From cloistr-tooling: Y's session lapsed, and X signed in on the signer's own
+// page. That writes no shared cookie, so they still name Y.
+describe("the signer's session is somebody else's, and the shared one still names Y", () => {
+  const notice = () => here.querySelector('.cloistr-signout-notice')?.textContent ?? null;
+  const asked = () => fetched.filter((u) => u.endsWith('/api/v1/session')).length;
+  let holder: string | null;
+  const providers = [
+    ['SharedAuthProvider', () => h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: h(Page) })],
+    ['BackendAuthProvider', () => h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Backend) })],
+  ] as const;
+  async function open(provider: () => ReactNode, method: 'nip46' | 'nip07' = 'nip46') {
+    page = auth = undefined as never;
+    render(provider());
+    await soon(() => expect(page).toBeTruthy());
+    if (auth) await auth.loginWithExtension();
+    else {
+      const attempt = session.beginSignIn();
+      claimConnection(attempt, { method: 'nip07' });
+      await page.connectNip07();
+      attempt.done();
+    }
+    await soon(() => expect(shows()).toContain('private data'));
+    // As a sign-in through the Cloistr signer leaves it.
+    session.saveSharedSession({ method, pubkey: Y }, { signIn: session.beginSignIn() });
+    await new Promise((r) => setTimeout(r, 5));
+    fetched = [];
+    // And now X signs in on the signer's own page.
+    holder = X;
+    signerKeys = [X];
+  }
+  beforeEach(() => {
+    __forgetSignerKeys();
+    noteSignerKeys([{ id: 'k', pubkey: Y }]);
+    holder = signerKeys = null;
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
+      const answer = await base(u, i);
+      return String(u).endsWith('/api/v1/session') && holder
+        ? new Response(JSON.stringify({ authenticated: true, pubkey: holder }))
+        : answer;
+    });
+  });
+  const stays = async () => {
+    look();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(shows()).toContain('private data');
+    expect(notice()).toBeNull();
+  };
+
+  it.each(providers)('%s: coming back to the page signs it out and says who is signed in', async (_name, provider) => {
+    await open(provider);
+    look();
+    await soon(() => expect(shows()).toContain('signed out'));
+    await soon(() => expect(notice()).toMatch(/You are signed in as .*Reload/));
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(logouts(), "X's session is left alone").toBe(0);
+  });
+
+  it.each(providers)("%s: another key of Y's own that the page does not know: stays", async (_name, provider) => {
+    await open(provider);
+    signerKeys = [X, Y];
+    await stays();
+  });
+
+  it('the signer says nobody, or does not answer: stays', async () => {
+    await open(providers[0][1]);
+    holder = null;
+    signerKeys = null;
+    await stays();
+    signerKeys = 'fails';
+    await stays();
+  });
+
+  it('signed in with an extension: the signer is not asked', async () => {
+    await open(providers[0][1], 'nip07');
+    await stays();
+    expect(asked()).toBe(0);
+  });
+
+  it('through a signer of their own, which the shared session does not tell: not asked', async () => {
+    __forgetSignerKeys();
+    await open(providers[0][1]);
+    await stays();
+    expect(asked()).toBe(0);
+  });
+
+  it('asked at most once in five seconds', async () => {
+    await open(providers[0][1]);
+    holder = Y;
+    for (let i = 0; i < 5; i++) await stays();
+    expect(asked()).toBe(1);
   });
 });

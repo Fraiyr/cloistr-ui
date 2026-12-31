@@ -284,14 +284,15 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   //
   // `account`: after a reload the app may show someone by its own token alone.
   const signOutHereRef = useRef<() => void>(() => {});
+  const signedOutChoice = useContinuedSignedOut();
   const { letGoHere } = useConnectionGuard({
     ownsSharedSession: false,
     signerUrl: config.signerUrl,
     account: token ? user?.pubkey : null,
     onSignedOutElsewhere: () => signOutHereRef.current(),
+    onSomeoneElseAtSigner: signedOutChoice.offer,
   });
 
-  const signedOutChoice = useContinuedSignedOut();
   const { chosen: goesOnSignedOut, choose: goOnSignedOut, chooseOnUse, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   // ==========================================
