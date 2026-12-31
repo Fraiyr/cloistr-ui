@@ -2,8 +2,11 @@
 
 ## 0.59.1
 
-- Fix: `BackendAuthProvider` (Mail) tries the signer three times on a page load, as `SharedAuthProvider` does. If it still cannot be reached, the page says "Could not sign you in automatically" with "Try again" and "Continue signed out". It showed the person as signed out after one failure, such as a 503 during a signer update.
-- Fix: signing out on a page left open no longer ends the signer session of someone who has signed in since. When the browser's shared session is another person's, the request names the account (`?account=<pubkey>`); a signer that knows it refuses, and this page's sign-out counts as done. A signer that does not know it ignores it, as before. An app that calls `endSignerSession` itself should pass the pubkey it shows as the second argument.
+- Fix: `BackendAuthProvider` (Mail) tries the signer three times on a page load, as `SharedAuthProvider` does. If it still cannot be reached, the page says "Could not sign you in automatically. We could not finish signing you in. You have not been signed out." with "Try again" and "Continue signed out". It showed the person as signed out after one failure, such as a 503 during a signer update.
+- Fix: signing out on a page left open no longer ends the signer session of someone who has signed in since. When the browser's shared session is another person's, the request names the account (`?account=<pubkey>`); a signer that knows it refuses, and this page's sign-out counts as done. A signer that does not know it ignores it, as before. Nor does it sign that person out of the other open tabs and apps: only the page left open, and its own token, go. An app that calls `endSignerSession` itself should pass the pubkey it shows as the second argument, and the person's other keys (`authState.keys`) as the third; otherwise a sign-out while another of their own keys is active reaches the other tabs only once the signer has confirmed it.
+- Fix: "Try again" on the "not confirmed" notice leaves someone who has signed in since alone.
+- Fix: after 30 s without an answer, only what the person does counts as using the page, not a click or an event made by the app's own script. A test that simulates use with `click()` or `dispatchEvent` no longer counts either.
+- Change: `BackendAuthProvider`: a sign-in names the address it is for (`u` and `method` tags, as in NIP-98): the full address it is posted to. A server that does not know the tags ignores them.
 
 ## 0.59.0
 

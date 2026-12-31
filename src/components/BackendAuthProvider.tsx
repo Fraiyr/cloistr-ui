@@ -73,7 +73,7 @@ import { forgetPairing, savePairing } from '../lib/bunkerPairing.js';
 import { activeBunkerUrl } from '../lib/signerReauth.js';
 import { forgetTokenAge, noteTokenRenewed, noteTokenSaved, tokenSavedAt } from '../lib/tokenAge.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
-import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked } from '../lib/signOut.js';
+import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked, someoneElseSignedIn } from '../lib/signOut.js';
 import {
   fetchWithTimeout,
   isExpired,
@@ -324,6 +324,9 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
     setAuthError(null);
   }, [stopTimer]);
 
+  /** The signed-in person's keys, as far as this page knows them. */
+  const ownKeys = useCallback(() => (authStateRef.current?.keys ?? []).map((k) => k.pubkey), []);
+
   /** Forget this app's token. The shared Cloistr session is left alone. */
   const dropToken = useCallback(() => {
     clearPage();
@@ -336,13 +339,16 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   /**
    * Sign out, including the session shared with every other Cloistr app. Only
    * for the user's own sign-out or the server refusing the session: never for
-   * a failure that says nothing about it.
+   * a failure that says nothing about it. If somebody else has signed in since,
+   * the shared session is theirs and stays.
    */
   const clearAuth = useCallback(() => {
+    const theirs = someoneElseSignedIn(userRef.current?.pubkey, ownKeys());
     dropToken();
+    if (theirs) return;
     clearSharedSession();
     forgetPairing();
-  }, [dropToken]);
+  }, [dropToken, ownKeys]);
 
   /** The user signed out: nothing already in flight may sign them back in. */
   const blockSignIn = useCallback(() => {
@@ -601,11 +607,17 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       }
       const { challenge, nonce } = await challengeResponse.json();
 
+      // A sign-in names the address it is for: the one the browser posts it to.
+      const verifyUrl = `${config.apiBase}${config.verifyEndpoint}`;
+      const verifyAddress = new URL(verifyUrl, document.baseURI).href;
+
       // Create auth event (NIP-98 style)
       const unsignedEvent: UnsignedEvent = {
         kind: 27235,
         created_at: Math.floor(Date.now() / 1000),
         tags: [
+          ['u', verifyAddress],
+          ['method', 'POST'],
           ['challenge', challenge],
           ['nonce', nonce],
         ],
@@ -622,7 +634,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       }
 
       // Send to backend for verification
-      const verifyResponse = await fetch(`${config.apiBase}${config.verifyEndpoint}`, {
+      const verifyResponse = await fetch(verifyUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ signedEvent }),
@@ -742,12 +754,16 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
    */
   const logout = useCallback(() => {
     const account = userRef.current?.pubkey;
+    const keys = ownKeys();
+    const theirs = someoneElseSignedIn(account, keys);
     blockSignIn();
     // Reports to the user if the signer does not confirm. Skipped when the user
     // menu has just done it.
-    if (config.signerUrl && !signerAlreadyAsked()) void endSignerSession(config.signerUrl, account);
-    clearAuth();
-  }, [blockSignIn, clearAuth, config.signerUrl]);
+    if (config.signerUrl && !signerAlreadyAsked()) void endSignerSession(config.signerUrl, account, keys);
+    // Another tab of this app may hold the new person's token in the same storage.
+    if (theirs) signOutHereRef.current();
+    else clearAuth();
+  }, [blockSignIn, clearAuth, config.signerUrl, ownKeys]);
 
   const isAuthenticated = useCallback(() => {
     return !!token && !!user && !isExpired(tokenExpiry);
@@ -1158,7 +1174,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
           <AuthRestoreGate onContinue={stopWaiting} />
         ) : couldNotCheck && !user && hasSharedSession() ? (
           <AuthRestoreGate
-            error="We could not reach your signer. You have not been signed out."
+            error="We could not finish signing you in. You have not been signed out."
             onContinue={stopWaiting}
           />
         ) : (

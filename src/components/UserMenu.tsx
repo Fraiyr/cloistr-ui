@@ -165,9 +165,10 @@ export function UserMenu({
     setIsOpen(false);
 
     // Before it first waits, this marks the sign-out, clears the shared session
-    // and sends the request, which outlives the page. So a reload from here on
-    // stays signed out, and the user is told if the signer does not confirm.
-    const asked = endSignerSession(signerUrl, effectivePubkey);
+    // (unless it is somebody else's by now) and sends the request, which
+    // outlives the page. So a reload from here on stays signed out, and the
+    // user is told if the signer does not confirm.
+    const asked = endSignerSession(signerUrl, effectivePubkey, authState.keys.map((k) => k.pubkey));
     try {
       runLocalSignOut(onLogout ?? disconnect);
     } catch (error) {

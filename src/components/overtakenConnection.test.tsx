@@ -695,9 +695,16 @@ describe('"Continue signed out": a restore that still succeeds does not take the
 // From cloistr-audit's review of !114: the wait ends by itself after 30 s.
 describe('the app shown at the limit of the wait, then the signer answers', () => {
   const notice = () => document.querySelector('.cloistr-signout-notice')?.textContent ?? null;
-  const key = (k: string, more = {}) =>
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
-  const event = (type: string) => document.body.dispatchEvent(new Event(type, { bubbles: true }));
+  /** As if the person did it. jsdom, like a browser, marks what a script dispatches as not trusted. */
+  const byHand = (e: Event) => {
+    const inner = (o: object) =>
+      (o as Record<symbol, Record<string, unknown>>)[Object.getOwnPropertySymbols(o).find((s) => s.description === 'impl')!];
+    inner(e).isTrusted = true;
+    expect(e.isTrusted).toBe(true);
+    (inner(document.body)._dispatch as (e: unknown) => void)(inner(e));
+  };
+  const key = (k: string, more = {}) => byHand(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
+  const event = (type: string) => byHand(new Event(type, { bubbles: true }));
   let verify: Promise<void>;
   /** The shared session in the cookies. BackendAuthProvider shows the app only without one. */
   let kept: string | null;
@@ -731,7 +738,7 @@ describe('the app shown at the limit of the wait, then the signer answers', () =
   const uses = [
     ['typing', () => key('a')],
     ['typing on a screen keyboard', () => event('input')],
-    ['a click', () => document.body.click()],
+    ['a click', () => event('click')],
     ['a paste', () => event('paste')],
   ] as const;
 
@@ -763,12 +770,22 @@ describe('the app shown at the limit of the wait, then the signer answers', () =
     expect([signedInAs(), notice()]).toEqual([X, null]);
   }, 15000);
 
+  it.each(providers)("%s, only the app's own script clicks and types: signed in", async (_name, provider) => {
+    await shownAtTheLimit(provider(), provider === viaBackend);
+    document.body.click();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    for (const type of ['input', 'paste', 'drop']) document.body.dispatchEvent(new Event(type, { bubbles: true }));
+    links[0].approve(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    expect(notice()).toBeNull();
+  }, 15000);
+
   it('BackendAuthProvider with a shared session says it could not check; a late answer signs in, unless they went on', async () => {
     const button = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue signed out');
     await mount(viaBackend(), () => expect(links).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(31_000);
     await soon(() => expect(document.body.textContent).toContain('Could not sign you in automatically'));
-    document.body.click(); // there is nothing on this view to lose
+    event('click'); // there is nothing on this view to lose
     links[0].approve(X);
     await soon(() => expect(localStorage.getItem('access_token')).toBe('TX'));
     root.unmount();
