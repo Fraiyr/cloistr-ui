@@ -25,6 +25,8 @@
  * by SharedAuthProvider (same shape).
  */
 
+import { isKeyLockedError } from '../lib/signerReauth.js';
+import { SignedOutError, withSignerRetry } from '../lib/signerRetry.js';
 import { IdentityBoundary } from './IdentityBoundary.js';
 import { StillSignedInNotice, useContinuedSignedOut } from './ContinuedSignedOut.js';
 import {
@@ -224,6 +226,9 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   // trigger. Restore never touches window.nostr; see authRestorePolicy.ts.
   const [offerExtension, setOfferExtension] = useState(false);
   const [restoreSettled, setRestoreSettled] = useState(false);
+  // The signer could not say whether this person is signed in. That is not
+  // signed out: say so, and offer to try again, until they choose to go on.
+  const [couldNotCheck, setCouldNotCheck] = useState(false);
   const signerHint = useSignerSessionHint(
     config.signerUrl,
     isCloistrDomain() && !hasSharedSession() && !isSignedOut(),
@@ -977,18 +982,31 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
     // bootstrap or backend exchange hangs. Same 30s window as
     // SharedAuthProvider's SSO_SAFETY_CAP_MS. Cleared on any normal resolution.
     safetyCapRef.current = setTimeout(() => {
-      if (!tokenRef.current && !goesOnSignedOut()) chooseOnUse();
       setRestoreSettled(true);
       setIsResolving(false);
+      if (tokenRef.current || goesOnSignedOut()) return;
+      if (hasSharedSession()) setCouldNotCheck(true);
+      else chooseOnUse(); // the app is shown, signed out
     }, 30_000);
 
-    bootstrapKeys(hold).then((ok) => {
+    // As SharedAuthProvider does: one failure is nearly always a passing one.
+    withSignerRetry(() => bootstrapKeys(hold), { attempts: 3, baseDelayMs: 600, maxDelayMs: 2500 }).then((ok) => {
       if (!ok) { clearTimeout(safetyCapRef.current); setRestoreSettled(true); setIsResolving(false); }
       // If ok, the ssoSigner effect fires once the signer is registered and
       // releases isResolving after the backend exchange. safetyCap bounds
       // the whole flow (bootstrap + backend JWT exchange).
-    }).catch(() => {
+    }).catch((error: unknown) => {
       clearTimeout(safetyCapRef.current);
+      // A locked key needs their password, so the app's sign-in is right there.
+      // Nor over the page of someone who went on signed out.
+      if (
+        !(error instanceof SignedOutError) &&
+        !isKeyLockedError(error) &&
+        hasSharedSession() &&
+        !goesOnSignedOut()
+      ) {
+        setCouldNotCheck(true);
+      }
       setRestoreSettled(true);
       setIsResolving(false);
     });
@@ -1036,6 +1054,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   // on its way does not take the page over (ContinuedSignedOut.tsx).
   const stopWaiting = useCallback(() => {
     goOnSignedOut();
+    setCouldNotCheck(false);
     const known = authStateRef.current;
     if (known?.isConnected && known.pubkey) {
       // The signer has answered; this app's own server has not. Drop that sign-in.
@@ -1136,6 +1155,11 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
           <AuthPendingView />
         ) : restoreView === 'gate' ? (
           <AuthRestoreGate onContinue={stopWaiting} />
+        ) : couldNotCheck && !user && hasSharedSession() ? (
+          <AuthRestoreGate
+            error="We could not reach your signer. You have not been signed out."
+            onContinue={stopWaiting}
+          />
         ) : (
           // By the app's own login: what the page shows belongs to its token.
           <IdentityBoundary person={user?.pubkey ?? null} remount={remountOnIdentityChange}>

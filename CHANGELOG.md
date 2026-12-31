@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.1
+
+- Fix: `BackendAuthProvider` (Mail) tries the signer three times on a page load, as `SharedAuthProvider` does. If it still cannot be reached, the page says "Could not sign you in automatically" with "Try again" and "Continue signed out". It showed the person as signed out after one failure, such as a 503 during a signer update.
+
 ## 0.59.0
 
 - Feature: `useBeforeIdentityChange(save)`: save unfinished work before the page becomes another person's. An account switch, in the header or made in another tab, waits for `save({ from, to })`, at most 2 s. It runs once more as the page changes hands, for what was typed in between, so it must be safe to run twice. In that second run the signer already belongs to the new person: save the work as it is, and neither encrypt nor sign. Keep the work under `from`, best in `sessionStorage`. It does not run on a sign-out.

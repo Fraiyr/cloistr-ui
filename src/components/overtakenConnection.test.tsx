@@ -699,7 +699,11 @@ describe('the app shown at the limit of the wait, then the signer answers', () =
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
   const event = (type: string) => document.body.dispatchEvent(new Event(type, { bubbles: true }));
   let verify: Promise<void>;
-  async function shownAtTheLimit(provider: ReactNode) {
+  /** The shared session in the cookies. BackendAuthProvider shows the app only without one. */
+  let kept: string | null;
+  async function shownAtTheLimit(provider: ReactNode, onlyTheSignerKnows = false) {
+    if (onlyTheSignerKnows) session.clearSharedSession();
+    kept = shared();
     await mount(provider, () => expect(links).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(31_000);
     await soon(() => expect(restore).toBeTypeOf('function'));
@@ -734,18 +738,18 @@ describe('the app shown at the limit of the wait, then the signer answers', () =
   it.each(providers.flatMap(([name, provider]) => uses.map(([what, use]) => [name, what, provider, use] as const)))(
     '%s, after %s: the page stays signed out and says who is signed in',
     async (_name, _what, provider, use) => {
-      await shownAtTheLimit(provider());
+      await shownAtTheLimit(provider(), provider === viaBackend);
       use();
       links[0].approve(X);
       await soon(() => expect(notice()).toContain('You are signed in as'));
       await settle();
-      expect([signedInAs(), localStorage.getItem('access_token'), shared()]).toEqual([null, null, X]);
+      expect([signedInAs(), localStorage.getItem('access_token'), shared()]).toEqual([null, null, kept]);
     },
     15000,
   );
 
   it.each(providers)('%s, nothing done but looking around: signed in', async (_name, provider, token) => {
-    await shownAtTheLimit(provider());
+    await shownAtTheLimit(provider(), provider === viaBackend);
     for (const type of ['mousemove', 'pointermove', 'wheel', 'scroll', 'touchmove', 'focus']) event(type);
     for (const k of ['ArrowDown', 'PageDown', 'End', 'Tab', ' ', 'Shift']) key(k);
     key('c', { ctrlKey: true });
@@ -759,10 +763,32 @@ describe('the app shown at the limit of the wait, then the signer answers', () =
     expect([signedInAs(), notice()]).toEqual([X, null]);
   }, 15000);
 
+  it('BackendAuthProvider with a shared session says it could not check; a late answer signs in, unless they went on', async () => {
+    const button = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue signed out');
+    await mount(viaBackend(), () => expect(links).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(31_000);
+    await soon(() => expect(document.body.textContent).toContain('Could not sign you in automatically'));
+    document.body.click(); // there is nothing on this view to lose
+    links[0].approve(X);
+    await soon(() => expect(localStorage.getItem('access_token')).toBe('TX'));
+    root.unmount();
+    localStorage.clear();
+    links.length = 0;
+
+    await mount(viaBackend(), () => expect(links).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(31_000);
+    await soon(() => expect(document.body.textContent).toContain('Could not sign you in automatically'));
+    button()!.click();
+    await soon(() => expect(restore).toBeTypeOf('function'));
+    links[0].approve(X);
+    await soon(() => expect(notice()).toContain('You are signed in as'));
+    expect(localStorage.getItem('access_token')).toBeNull();
+  }, 20000);
+
   it("BackendAuthProvider, used between the signer's answer and the app's own server's", async () => {
     let answer!: () => void;
     verify = new Promise((r) => (answer = r));
-    await shownAtTheLimit(viaBackend());
+    await shownAtTheLimit(viaBackend(), true);
     links[0].approve(X);
     await soon(() => expect(signedInAs()).toBe(X));
     await settle();
@@ -770,7 +796,7 @@ describe('the app shown at the limit of the wait, then the signer answers', () =
     answer();
     await soon(() => expect(notice()).toContain('You are signed in as'));
     await settle();
-    expect([signedInAs(), localStorage.getItem('access_token'), shared()]).toEqual([null, null, X]);
+    expect([signedInAs(), localStorage.getItem('access_token'), shared()]).toEqual([null, null, kept]);
   }, 15000);
 });
 

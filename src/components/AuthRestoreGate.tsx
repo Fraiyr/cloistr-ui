@@ -97,7 +97,7 @@ export function AuthRestoreGate({ error, onContinue }: AuthRestoreGateProps) {
       >
         {error ?? 'Your private key stays in your signer — it is never sent to Cloistr.'}
       </p>
-      {slow && !error && (
+      {(slow || error) && (
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.5rem' }}>
           {/* A reload: nothing of the app is on the page yet, and it starts every
               step afresh, the connections included. */}
