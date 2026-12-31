@@ -111,7 +111,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const logouts = () => fetched.filter((u) => u.endsWith('/session/logout')).length;
+const logouts = () => fetched.filter((u) => u.includes('/session/logout')).length;
 
 describe('an open page, SharedAuthProvider', () => {
   beforeEach(async () => {

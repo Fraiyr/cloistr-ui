@@ -204,7 +204,7 @@ describe('sign-out hits the per-session endpoint at runtime', () => {
       await vi.runAllTimersAsync();
     });
 
-    const urls = fetchCallUrls();
+    const urls = fetchCallUrls().map((u) => u.split('?')[0]); // without the keys it names
     expect(urls, 'must call the per-session endpoint').toContain(PER_SESSION);
     expect(urls, 'must NOT call the account-wide endpoint').not.toContain(
       ACCOUNT_WIDE,
@@ -255,7 +255,7 @@ describe('sign-out hits the per-session endpoint at runtime', () => {
       await Promise.resolve();
     });
 
-    const urls = fetchCallUrls();
+    const urls = fetchCallUrls().map((u) => u.split('?')[0]); // without the keys it names
     expect(urls, 'must call the per-session endpoint').toContain(PER_SESSION);
     expect(urls, 'must NOT call the account-wide endpoint').not.toContain(
       ACCOUNT_WIDE,

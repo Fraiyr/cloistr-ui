@@ -59,7 +59,9 @@ let container: HTMLDivElement;
 let logoutReply: Reply;
 let calls: Array<{ url: string; init?: RequestInit }>;
 
-const count = (url: string) => calls.filter((c) => c.url === url).length;
+/** The keys a sign-out names are signOutAccount.test.ts's business. */
+const path = (url: string) => url.split('?')[0];
+const count = (url: string) => calls.filter((c) => path(c.url) === url).length;
 const marker = () => document.cookie.includes('cloistr_signed_out=1');
 const notice = () => document.getElementById('cloistr-signout-notice');
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -135,7 +137,7 @@ beforeEach(() => {
   logoutReply = reply(200);
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    if (url === LOGOUT) return logoutReply();
+    if (path(url) === LOGOUT) return logoutReply();
     if (url === `${SIGNER}/api/v1/users/login`) return reply(200, { token: 'signer-token' })();
     // The signer still holds this browser's session.
     if (url === `${SIGNER}/api/v1/session`) return reply(200, { authenticated: true })();
@@ -196,7 +198,7 @@ describe('user menu', () => {
     await render(h(UserMenu));
     await clickSignOut();
     await advance(6_000);
-    const { init } = calls.find((c) => c.url === LOGOUT)!;
+    const { init } = calls.find((c) => path(c.url) === LOGOUT)!;
     expect(init).toMatchObject({ method: 'POST', credentials: 'include', keepalive: true });
     expect(init!.signal?.aborted ?? false).toBe(false);
   });
@@ -419,7 +421,7 @@ describe('the sign-in window, without one of our providers', () => {
     await advance(5_000);
     await render(page());
     await signInWithPassword();
-    expect(calls.find((c) => c.url === LOGOUT)!.init!.signal!.aborted).toBe(true);
+    expect(calls.find((c) => path(c.url) === LOGOUT)!.init!.signal!.aborted).toBe(true);
     answer(new Response('{}'));
     await advance(0);
   });

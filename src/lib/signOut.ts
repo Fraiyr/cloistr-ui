@@ -33,12 +33,14 @@ const NOTICE_KEY = 'cloistr:signout:notice';
 const ASKED_KEY = 'cloistr:signout:asked';
 /** A sign-out by name (see Named) that the signer has not answered. */
 const NAMED_KEY = 'cloistr:signout:named';
+/** The keys of the person whose sign-out the signer has not confirmed. */
+const KEYS_KEY = 'cloistr:signout:keys';
 
 const pending = new Set<AbortController>();
 let endedByCaller = false;
 let signOuts = 0;
 let signIns = 0;
-let retrying: Promise<boolean> | null = null;
+let retrying: Promise<Answer> | null = null;
 const signOutListeners = new Set<() => void>();
 
 /** How often the user has signed out on this page. */
@@ -64,7 +66,7 @@ function removeNotice(): void {
 }
 
 function hideNotice(): void {
-  for (const key of [NOTICE_KEY, ASKED_KEY, NAMED_KEY]) quietly(() => sessionStorage.removeItem(key));
+  for (const key of [NOTICE_KEY, ASKED_KEY, NAMED_KEY, KEYS_KEY]) quietly(() => sessionStorage.removeItem(key));
   removeNotice();
 }
 
@@ -109,12 +111,18 @@ const ANOTHER_ACCOUNT =
 /** Tell the user what is not known. */
 function showNotice(signerUrl: string, account?: string, ownKeys?: readonly string[]): void {
   quietly(() => sessionStorage.setItem(NOTICE_KEY, signerUrl));
-  drawNotice(NOT_CONFIRMED, hideNotice, () =>
-    // After a page load nobody knows whose sign-out this was. Someone signed in
-    // now has done so since, and is left alone.
-    account || !quietly(getSharedSession)
-      ? endSignerSession(signerUrl, account, ownKeys)
-      : retrySignOut(signerUrl));
+  drawNotice(
+    NOT_CONFIRMED,
+    () => {
+      quietly(() => sessionStorage.removeItem(NOTICE_KEY));
+      removeNotice();
+    },
+    async () => {
+      if (account) await endSignerSession(signerUrl, account, ownKeys);
+      // After a page load. Someone signed in now has done so since, and is left alone.
+      else if (await retrySignOut(signerUrl)) hideNotice();
+    },
+  );
 }
 
 /** Show the notice again after a page load, until it is dismissed or settled. */
@@ -142,36 +150,41 @@ export async function resumeSignOut(signerUrl: string): Promise<void> {
   resumeSignOutNotice();
   const leftWaiting = quietly(() => sessionStorage.getItem(ASKED_KEY));
   const signInsBefore = signIns;
-  const confirmed = await retrySignOut(signerUrl);
+  const answer = await askAgain(signerUrl, unconfirmedKeys());
   if (!leftWaiting) return;
   quietly(() => sessionStorage.removeItem(ASKED_KEY));
-  if (!confirmed && signIns === signInsBefore) showNotice(signerUrl);
+  if (signIns !== signInsBefore) return;
+  if (!answer) showNotice(signerUrl);
+  if (answer === 'other') drawNotice(ANOTHER_ACCOUNT, removeNotice);
 }
 
 /** True while the signer has not confirmed a sign-out in this browser. */
 export const signOutUnconfirmed = (): boolean => quietly(isSignedOut) ?? false;
 
 /**
+ * 'ended': the session was this person's, and is gone. 'other': the signer's
+ * session is of an account that none of the keys belongs to, and stays. 'done':
+ * it is gone, but whose it was is not said; an older signer does not look at the
+ * keys, ends whoever's session it is and names nobody. False: no answer.
+ */
+type Answer = 'ended' | 'other' | 'done' | false;
+
+/**
  * Send the sign-out. Touches nothing of whoever is signed in now. No app token
  * is sent: the signer knows the session by its own cookie, and would look at an
  * Authorization header first.
  *
- * `account`: end the session only if it is this pubkey's account's. In the
- * address, not in a header: a header would make the browser ask permission
- * first, and that can be lost while the page is closing.
- *
- * 'ended': the signer says it was this account's session that it ended. 'done':
- * nothing is left to end, but whose session it was is not said. An older signer
- * does not look at `account`: it ends whoever's session it is and names nobody.
+ * `keys`: the person's, all that are known. The signer ends the session only if
+ * it belongs to the account of one of them. Never leave them out if any is known:
+ * the signer's own page does not write the shared cookies, so they can still name
+ * one person while the signer's session is already another's. In the address, not
+ * in a header: a header would make the browser ask permission first, and that can
+ * be lost while the page is closing.
  */
-async function askSigner(
-  signerUrl: string,
-  controller: AbortController,
-  account?: string,
-): Promise<'ended' | 'done' | false> {
+async function askSigner(signerUrl: string, controller: AbortController, keys: readonly string[]): Promise<Answer> {
   pending.add(controller);
   try {
-    const whose = account ? `?account=${encodeURIComponent(account)}` : '';
+    const whose = keys.length ? `?${keys.map((k) => `account=${encodeURIComponent(k)}`).join('&')}` : '';
     const res = await fetch(`${signerUrl}/api/v1/users/session/logout${whose}`, {
       method: 'POST',
       credentials: 'include',
@@ -179,15 +192,15 @@ async function askSigner(
       keepalive: true,
       signal: controller.signal,
     });
-    const body = account
+    const body = keys.length
       ? ((await res.json().catch(() => null)) as { code?: unknown; account?: unknown } | null)
       : null;
-    // The session is someone else's now, so this person's is gone already.
-    const replaced = res.status === 409 && body?.code === 'account_mismatch';
-    if (!(res.ok || replaced) || controller.signal.aborted) return false;
+    const other = res.status === 409 && body?.code === 'account_mismatch';
+    if (!(res.ok || other) || controller.signal.aborted) return false;
     quietly(clearSignedOut);
     hideNotice();
-    return res.ok && !!account && body?.account === account ? 'ended' : 'done';
+    if (other) return 'other';
+    return typeof body?.account === 'string' && keys.includes(body.account) ? 'ended' : 'done';
   } catch {
     return false;
   } finally {
@@ -213,7 +226,7 @@ export function someoneElseSignedIn(account?: string | null, ownKeys: readonly s
  */
 interface Named {
   signerUrl: string;
-  account: string;
+  keys: string[];
   /** The browser's session at the time. */
   shared: Pick<SharedSession, 'pubkey' | 'method' | 'bunkerUrl'>;
   /** signedOutAt() at the time. */
@@ -225,7 +238,7 @@ interface Named {
 /** Null too once anyone has signed out or in since: then it no longer applies. */
 function readNamed(): Named | null {
   const named = quietly(() => JSON.parse(sessionStorage.getItem(NAMED_KEY) ?? 'null') as Named | null);
-  if (!named?.account || !named.signerUrl || !named.shared) return null;
+  if (!named?.keys || !named.signerUrl || !named.shared) return null;
   if (stillThatSession(named)) return named;
   quietly(() => sessionStorage.removeItem(NAMED_KEY));
   return null;
@@ -268,7 +281,7 @@ async function withinLimit(asked: Promise<boolean>): Promise<boolean> {
 
 /** True once the signer has answered. */
 async function askByName(named: Named): Promise<boolean> {
-  const answer = await askSigner(named.signerUrl, new AbortController(), named.account);
+  const answer = await askSigner(named.signerUrl, new AbortController(), named.keys);
   // It was this person's session, so the browser was signed in with another key
   // of theirs. Unless that one rests on an extension or a bunker: that is not the
   // signer's to end, and whose it is only the person can tell.
@@ -294,8 +307,8 @@ async function askByName(named: Named): Promise<boolean> {
  * the page knows them. If the browser is signed in with any other key by now, it
  * may be somebody else's: the signer is told whose session to end, the shared
  * session stays, and no other tab signs out unless the signer says that it was
- * this person's. Otherwise it ends the session whosever it is: someone who signed
- * in with an extension or their own signer can have one too.
+ * this person's. The signer never ends a session that is of none of these keys.
+ * Without `account` nobody is named, and it ends the session whosever it is.
  */
 export async function endSignerSession(
   signerUrl: string,
@@ -303,8 +316,9 @@ export async function endSignerSession(
   ownKeys: readonly string[] = [],
 ): Promise<boolean> {
   const shared = quietly(getSharedSession);
-  const named: Named | null = account && shared && someoneElseSignedIn(account, ownKeys)
-    ? { signerUrl, account, shared, stamp: signedOutAt() }
+  const keys = [...new Set(account ? [account, ...ownKeys] : ownKeys)];
+  const named: Named | null = shared && someoneElseSignedIn(account, ownKeys)
+    ? { signerUrl, keys, shared, stamp: signedOutAt() }
     : null;
   signOuts += 1;
   const signInsBefore = signIns;
@@ -319,10 +333,18 @@ export async function endSignerSession(
     quietly(clearSharedSession);
     forgetPairing();
     quietly(() => sessionStorage.setItem(ASKED_KEY, '1'));
+    quietly(() => sessionStorage.setItem(KEYS_KEY, JSON.stringify(keys)));
   }
   for (const fn of signOutListeners) quietly(fn);
 
-  const asked = named ? askByName(named) : askSigner(signerUrl, new AbortController()).then(Boolean);
+  const asked = named
+    ? askByName(named)
+    : askSigner(signerUrl, new AbortController(), keys).then((answer) => {
+        // Not this person's, as far as the page knows. It may be: signed in here
+        // with an extension, and at the signer with a key this page has not seen.
+        if (answer === 'other' && signIns === signInsBefore) drawNotice(ANOTHER_ACCOUNT, removeNotice);
+        return !!answer;
+      });
   const confirmed = await withinLimit(asked);
   quietly(() => sessionStorage.removeItem(ASKED_KEY));
   // After a newer sign-in the notice no longer applies.
@@ -341,7 +363,17 @@ export async function endSignerSession(
  * limit, so it cannot answer long after, over a newer sign-in in another tab.
  */
 export function retrySignOut(signerUrl: string): Promise<boolean> {
-  if (!signOutUnconfirmed()) return Promise.resolve(true);
+  return askAgain(signerUrl, unconfirmedKeys()).then(Boolean);
+}
+
+/** Whose sign-out it was, if it was made in this tab. */
+function unconfirmedKeys(): string[] {
+  const keys = quietly(() => JSON.parse(sessionStorage.getItem(KEYS_KEY) ?? '[]') as unknown);
+  return Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
+}
+
+function askAgain(signerUrl: string, keys: readonly string[]): Promise<Answer> {
+  if (!signOutUnconfirmed()) return Promise.resolve('done');
   if (retrying) return retrying;
   quietly(markSignedOut); // some browsers drop script-set cookies after a week
   const controller = new AbortController();
@@ -350,7 +382,7 @@ export function retrySignOut(signerUrl: string): Promise<boolean> {
   const aborted = new Promise<false>((resolve) => {
     controller.signal.addEventListener('abort', () => resolve(false));
   });
-  retrying = Promise.race([askSigner(signerUrl, controller).then(Boolean), aborted]).finally(() => {
+  retrying = Promise.race([askSigner(signerUrl, controller, keys), aborted]).finally(() => {
     clearTimeout(timer);
     retrying = null;
   });
@@ -380,8 +412,9 @@ export function signerSessionReplaced(): void {
  */
 export function signedInWithoutSignerSession(signerUrl: string): void {
   signIns += 1;
+  const keys = unconfirmedKeys();
   hideNotice();
-  void retrySignOut(signerUrl);
+  void askAgain(signerUrl, keys);
 }
 
 /**

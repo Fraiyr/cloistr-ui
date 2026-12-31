@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A sign-out on a page left open must not end the session of the next person. */
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { endSignerSession, resumeSignOut, resumeSignOutNotice, signOutUnconfirmed } from './signOut.js';
+import { endSignerSession, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signOutUnconfirmed } from './signOut.js';
 import * as session from './session.js';
 
 declare const jsdom: { reconfigure(o: { url: string }): void };
@@ -31,8 +31,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const url = new URL(input);
     asked.push({ url, init });
-    const account = url.searchParams.get('account');
-    if (knowsAccount && account && holds && !owns[holds].includes(account)) {
+    const named = url.searchParams.getAll('account');
+    const account = named.find((k) => holds && owns[holds].includes(k));
+    if (knowsAccount && named.length && holds && !account) {
       return new Response(JSON.stringify({ code: 'account_mismatch' }), { status: 409 });
     }
     holds = null;
@@ -65,17 +66,87 @@ it("the person's own other key is active: signed out", async () => {
   expect(holds).toBeNull();
 });
 
-it('the usual sign-out names nobody', async () => {
+it('names every key the page knows as the person’s, each once', async () => {
   signIn(A);
-  await endSignerSession(SIGNER, A);
+  await endSignerSession(SIGNER, A, [B, A]);
+  expect(asked[0].url.searchParams.getAll('account')).toEqual([A, B]);
+  expect([holds, shared()]).toEqual([null, null]);
+});
+
+it('without any key it names nobody, and ends the session whosever it is', async () => {
+  await endSignerSession(SIGNER);
   expect(asked[0].url.search).toBe('');
   expect(holds).toBeNull();
 });
 
-it('signed in with an extension, beside a signer session: that one ends too', async () => {
+// From cloistr-audit: the signer's own page does not write the shared cookies.
+it('the cookies still name A, but somebody else is signed in at the signer: their session stays', async () => {
+  signIn(A);
+  holds = 'account-b';
+  expect(await endSignerSession(SIGNER, A)).toBe(true);
+  expect([holds, shared(), signOutUnconfirmed()]).toEqual(['account-b', null, false]);
+  expect(document.querySelector('[role="alert"]')!.textContent).toContain('still signed in with another account');
+});
+
+it('the same, asked again after a page load', async () => {
+  signIn(A);
+  const works = globalThis.fetch;
+  answersNothing();
+  await endSignerSession(SIGNER, A, [A, 'ef'.repeat(32)]);
+  document.body.innerHTML = '';
+  holds = 'account-b';
+  vi.stubGlobal('fetch', works);
+  await resumeSignOut(SIGNER);
+  expect(asked[0].url.searchParams.getAll('account')).toEqual([A, 'ef'.repeat(32)]);
+  expect([holds, signOutUnconfirmed()]).toEqual(['account-b', false]);
+});
+
+it('left before the answer, and the signer’s session is another account’s: the next page says so', async () => {
+  signIn(A);
+  holds = 'account-b';
+  const works = globalThis.fetch;
+  vi.stubGlobal('fetch', () => new Promise(() => {}));
+  void endSignerSession(SIGNER, A);
+  vi.stubGlobal('fetch', works);
+  await resumeSignOut(SIGNER);
+  expect(document.querySelector('[role="alert"]')!.textContent).toContain('still signed in with another account');
+  expect(holds).toBe('account-b');
+});
+
+it('an extension sign-in after an unconfirmed sign-out: asked again with the first one’s keys', async () => {
+  signIn(A);
+  const works = globalThis.fetch;
+  answersNothing();
+  await endSignerSession(SIGNER, A);
+  vi.stubGlobal('fetch', works);
+  signedInWithoutSignerSession(SIGNER);
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  expect(asked[0].url.searchParams.getAll('account')).toEqual([A]);
+});
+
+it('dismissed and loaded anew: still asked by name', async () => {
+  signIn(A);
+  const works = globalThis.fetch;
+  answersNothing();
+  await endSignerSession(SIGNER, A);
+  alertButton('Dismiss').click();
+  vi.stubGlobal('fetch', works);
+  await resumeSignOut(SIGNER);
+  expect(asked[0].url.searchParams.getAll('account')).toEqual([A]);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('signed in with an extension, beside a signer session: that one ends too if the page knows a key of it', async () => {
   const extensionKey = 'ef'.repeat(32);
-  session.saveSharedSession({ method: 'nip07', pubkey: extensionKey }, { signIn: session.beginSignIn() });
-  await endSignerSession(SIGNER, extensionKey);
+  const signOut = async (known: string[]) => {
+    session.saveSharedSession({ method: 'nip07', pubkey: extensionKey }, { signIn: session.beginSignIn() });
+    await endSignerSession(SIGNER, extensionKey, known);
+    return document.querySelector('[role="alert"]')?.textContent ?? null;
+  };
+  expect(await signOut([extensionKey])).toContain('still signed in with another account');
+  expect(holds).toBe('account-a');
+  document.body.innerHTML = '';
+  expect(await signOut([extensionKey, A])).toBeNull();
   expect(holds).toBeNull();
 });
 
@@ -292,4 +363,11 @@ it('"Try again" after a page load leaves someone who signed in since alone', asy
   alertButton('Try again').click();
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
   expect([holds, shared(), bIsSignedIn()]).toEqual([null, B, true]);
+});
+
+it('an answer that names a key nobody asked about signs nobody else out', async () => {
+  signIn(B);
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ account: B })));
+  expect(await endSignerSession(SIGNER, A)).toBe(true);
+  expect(shared()).toBe(B);
 });
