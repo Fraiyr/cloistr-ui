@@ -85,7 +85,7 @@ vi.mock('nostr-tools/pure', async (orig) => ({ ...(await orig<object>()), verify
 
 import { useNostrAuth } from '../auth/index.js';
 import { SharedAuthProvider, useSharedSession } from './SharedAuthProvider.js';
-import { BackendAuthProvider } from './BackendAuthProvider.js';
+import { BackendAuthProvider, useBackendAuth } from './BackendAuthProvider.js';
 import { LoginModal } from './LoginModal.js';
 import * as session from '../lib/session.js';
 import { endSignerSession } from '../lib/signOut.js';
@@ -579,5 +579,141 @@ describe('an app that connects without naming its sign-in', () => {
     session.__resetSignOutWatch(); // the page opens later
     expect(session.saveSharedSession({ method: 'nip46', pubkey: X })).toBe(true);
     expect(session.signedOutAt()).toBeGreaterThan(savedAt);
+  });
+});
+
+// From cloistr-audit's review of !114.
+describe('"Continue signed out": a restore that still succeeds does not take the page over', () => {
+  const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text);
+  const notice = () => document.querySelector('.cloistr-signout-notice')?.textContent ?? null;
+  const clock = async (ms: number) => void (await vi.advanceTimersByTimeAsync(ms));
+  /** Up to the page, shown signed out while X's session is still being opened. */
+  async function goOn(provider: ReactNode, waitingFor = () => expect(links).toHaveLength(1)) {
+    await mount(provider, waitingFor);
+    await clock(10_000);
+    await soon(() => expect(button('Continue signed out')).toBeTruthy());
+    button('Continue signed out')!.click();
+    await soon(() => expect(page?.authState).toBeTruthy());
+    await soon(() => expect(restore).toBeTypeOf('function'));
+  }
+  const viaShared = () => h(SharedAuthProvider, { signerUrl: SIGNER, children: h(Page) });
+  const viaBackend = () => h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Page) });
+  const slowly = (path: string) => {
+    const base = globalThis.fetch;
+    let go!: () => void;
+    const gone = new Promise<void>((r) => (go = r));
+    let asked = 0;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
+      if (String(u).endsWith(path)) {
+        asked++;
+        await gone;
+      }
+      return base(u, i);
+    });
+    return { go, asked: () => asked };
+  };
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['SharedAuthProvider', viaShared],
+    ['BackendAuthProvider', viaBackend],
+  ])('%s: the page stays signed out and says who is signed in', async (_name, provider) => {
+    await goOn(provider());
+    links[0].approve(X);
+    await soon(() => expect(notice()).toContain(`You are signed in as ${X.slice(0, 16)}`));
+    expect(button('Reload')).toBeTruthy();
+    await settle();
+    expect(signedInAs()).toBeNull();
+    expect([localStorage.getItem('access_token'), unreachable, resolving]).toEqual([null, false, false]);
+    expect(shared(), 'the session itself is untouched').toBe(X);
+    button('Dismiss')!.click();
+    await soon(() => expect(notice()).toBeNull());
+  }, 15000);
+
+  it.each([
+    ['SharedAuthProvider', viaShared],
+    ['BackendAuthProvider', viaBackend],
+  ])('%s: a sign-in made on that page counts, and the notice goes', async (_name, provider) => {
+    await goOn(provider());
+    links[0].approve(X);
+    await soon(() => expect(notice()).toContain('You are signed in as'));
+    (await startPasswordSignIn()).approve(Y);
+    await soon(() => expect(signedInAs()).toBe(Y));
+    await soon(() => expect(shared()).toBe(Y));
+    await soon(() => expect(notice()).toBeNull());
+  }, 15000);
+
+  it('SharedAuthProvider: "Try again" from the app connects after all', async () => {
+    await goOn(viaShared());
+    links[0].approve(X);
+    await soon(() => expect(notice()).toContain('You are signed in as'));
+    (await startRestore()).approve(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    await soon(() => expect(notice()).toBeNull());
+  }, 15000);
+
+  it("BackendAuthProvider: the signer answered, the app's own server did not yet", async () => {
+    const verify = slowly('/auth/verify');
+    const provider = viaBackend();
+    const opened = mount(provider, () => expect(links).toHaveLength(1));
+    await soon(() => expect(links).toHaveLength(1));
+    links[0].approve(X);
+    await opened;
+    await soon(() => expect(verify.asked()).toBe(1));
+    await clock(10_000);
+    await soon(() => expect(button('Continue signed out')).toBeTruthy());
+    button('Continue signed out')!.click();
+    await soon(() => expect(notice()).toContain('You are signed in as'));
+    verify.go();
+    await settle();
+    expect([localStorage.getItem('access_token'), signedInAs(), shared()]).toEqual([null, null, X]);
+  }, 15000);
+
+  it('BackendAuthProvider: a kept token that is confirmed late', async () => {
+    localStorage.setItem('access_token', 'OLD');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 3600e3).toISOString());
+    localStorage.setItem('user_pubkey', X);
+    const info = slowly('/auth/token-info');
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
+      const answer = await base(u, i);
+      return String(u).endsWith('/auth/token-info') ? new Response(JSON.stringify({ user: { pubkey: X } })) : answer;
+    });
+    let user: unknown = 'not drawn';
+    const Who = () => ((user = useBackendAuth().user), h(Page));
+    await goOn(h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Who) }));
+    expect(info.asked()).toBe(1);
+    info.go();
+    await soon(() => expect(notice()).toContain('You are signed in as'));
+    expect(user).toBeNull();
+    expect(localStorage.getItem('access_token'), 'kept for the reload').toBe('OLD');
+  }, 15000);
+});
+
+describe('gate={false}: the restore is not called over while it runs', () => {
+  it('through a sign-in that was tried and refused meanwhile', async () => {
+    let refuse!: (e: Error) => void;
+    extension.ask = () => new Promise((_res, rej) => (refuse = rej));
+    let settled: boolean | undefined;
+    const Watch = () => ((settled = useSharedSession().restoreSettled), h(Page));
+    await mount(h(SharedAuthProvider, { signerUrl: SIGNER, gate: false, children: h(Watch) }));
+    await soon(() => expect(links).toHaveLength(1));
+    expect([resolving, settled]).toEqual([true, false]);
+
+    void page.connectNip07().catch(() => {});
+    await soon(() => expect(page.authState.isConnecting).toBe(true));
+    await sleep(300); // the provider looks again 100 ms after such a change
+    expect([resolving, settled, unreachable]).toEqual([true, false, false]);
+
+    refuse(new Error('no'));
+    await soon(() => expect(page.authState.isConnecting).toBe(false));
+    await sleep(300);
+    expect([resolving, settled, unreachable]).toEqual([true, false, false]);
+
+    links[0].approve(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    await soon(() => expect([resolving, settled]).toEqual([false, true]));
   });
 });

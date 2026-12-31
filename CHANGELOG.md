@@ -2,13 +2,13 @@
 
 ## 0.59.0
 
-- Feature: `useBeforeIdentityChange(save)`: save unfinished work before the page becomes another person's. An account switch, in the header or made in another tab, waits for `save({ from, to })`, at most 2 s. It runs once more as the page changes hands, for what was typed in between, so it must be safe to run twice. Keep the work under `from`, best in `sessionStorage`. It does not run on a sign-out.
+- Feature: `useBeforeIdentityChange(save)`: save unfinished work before the page becomes another person's. An account switch, in the header or made in another tab, waits for `save({ from, to })`, at most 2 s. It runs once more as the page changes hands, for what was typed in between, so it must be safe to run twice. In that second run the signer already belongs to the new person: save the work as it is, and neither encrypt nor sign. Keep the work under `from`, best in `sessionStorage`. It does not run on a sign-out.
 - Feature: `remountOnIdentityChange` on `SharedAuthProvider` and `BackendAuthProvider`, off by default: when one person replaces another, the app's content starts anew, so nothing of the first person stays on the page. Not on a first sign-in, nor when the same person signs in again. **Before turning it on:** save editors with `useBeforeIdentityChange`; close sockets and calls when their component goes; clear on `useIdentityChange` what lives outside React (module caches, stores, IndexedDB) or above the provider (a `QueryClientProvider`); and show a normal "no access" page, since the address stays and may be the first person's document.
 - Fix: `StaySignedInManager` names the account it shows when it ends its sign-ins, so a page left open cannot end those of someone who has signed in since. It needs a signer that knows the `X-Cloistr-Account` header, and works as before with one that does not. An app with its own page: `loadStaySignedIn` returns the list and the account, to pass to `revokeAllStaySignedIn`.
 - Fix: a sign-out in another app also ends a sign-in that took more than one attempt, after a sign-out stamped by a clock that ran ahead.
-- Feature: `LoginModal` has `passwordOnly`, for a "confirm it is you" step in session mode: it asks for the username and password and offers no other way in, and `onCancel`, called when the person closes it without signing in. `onSession` is the success. It is a full sign-in, so check in `onSession` that `user` is the person you expected.
-- Feature: when signing in on a page load takes more than 10 s, "Signing you in securely" says so and offers "Try again" (a reload) and "Continue signed out". Continuing shows the app and does not end the session: if the signer still answers, the person is signed in after all.
-- Feature: `gate={false}` on `SharedAuthProvider`: the app is never replaced by "Signing you in securely" and decides itself, from `isResolving` in `useSharedSession()`. Default unchanged. What such an app must check first is written at the option.
+- Feature: when signing in on a page load takes more than 10 s, "Signing you in securely" says so and offers "Try again" (a reload) and "Continue signed out". Continuing shows the app and does not end the session. If the signer still answers, the page stays signed out and says "You are signed in as X", with "Reload".
+- Feature: `gate={false}` on `SharedAuthProvider`: the app is never replaced by "Signing you in securely" and decides itself, from `restoreSettled` in `useSharedSession()`. Default unchanged. What such an app must check first is written at the option.
+- Fix: `isResolving` and `restoreSettled` no longer say that the page-load sign-in is over while it still runs, after the app re-rendered or a sign-in was tried and given up meanwhile.
 - Fix: a sign-in that worked is not given up when the page that held the Sign In dialog goes as it connects.
 
 ## 0.58.4
@@ -17,7 +17,6 @@
 - Fix: the dialog no longer shows an error left over from an earlier sign-in.
 - Fix: `--cloistr-success-text` is slightly darker in light mode, to be readable on `--cloistr-bg-hover` too (was 4.35:1).
 
-||||||| parent of 17c497a (feat: save work before an account switch; start the page anew for someone else (0.59.0))
 ## 0.58.3
 
 - Fix: `BackendAuthProvider`: when someone else signs in to Cloistr, a token that another tab had renewed for the first person is deleted too. It stayed in storage and opened their account on the next visit.

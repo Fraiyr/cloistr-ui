@@ -48,18 +48,6 @@ export interface LoginModalProps {
    * "Create your account", for a page such as the signer's /register.
    */
   initialScreen?: 'method' | 'signup';
-  /**
-   * Ask for the username and password and offer nothing else: no passkey,
-   * extension, wallet, new account or "Stay signed in". For a "confirm it is
-   * you" step, in session mode. It is a full sign-in, so check in `onSession`
-   * that `user` is the person you expected: another account's password works too.
-   */
-  passwordOnly?: boolean;
-  /**
-   * The person closed the dialog (X, Escape, Cancel, a click outside) without
-   * signing in. Called before `onClose`. Never after `onSession` has succeeded.
-   */
-  onCancel?: () => void;
 }
 
 /**
@@ -204,15 +192,13 @@ interface LoginDialogProps extends Omit<LoginModalProps, 'isOpen'> {
 }
 
 /** One opening of the dialog. */
-function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen, passwordOnly = false, onCancel, signInRef, connectedRef, connectOutcome }: LoginDialogProps) {
+function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen, signInRef, connectedRef, connectOutcome }: LoginDialogProps) {
   const signerUrl = signerUrlProp || getSignerUrl();
   const { connectNip07, connectNip46, connectViaNostrConnect, authState } = useNostrAuth();
   const { isNip07Available } = useAuthHelpers();
 
   // Navigation
-  const [screen, setScreen] = useState<Screen>(passwordOnly ? 'login' : (initialScreen ?? 'method'));
-  /** The caller has the session: closing is no longer a cancel. */
-  const handedOver = useRef(false);
+  const [screen, setScreen] = useState<Screen>(initialScreen ?? 'method');
   // authState.error outlives the dialog: only one from this opening is shown.
   const [tried, setTried] = useState(false);
 
@@ -414,7 +400,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
     setShowFullLink(false);
     setAdvancedOpen(false);
     stopLightningPoll();
-    setScreen(passwordOnly ? 'login' : 'method');
+    setScreen('method');
     setBunkerUrl('');
     setLf({ username: '', password: '' });
     setLfBusy(false);
@@ -444,7 +430,6 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   // Cancel does.
   const dismiss = () => {
     goBack();
-    if (!handedOver.current) onCancel?.();
     onClose();
   };
   dismissRef.current = dismiss;
@@ -958,7 +943,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
         body: JSON.stringify({
           username: c.username,
           password: c.password,
-          ...stayFieldsForLogin(passwordOnly ? null : stayOptions, stayChoice, staySplit),
+          ...stayFieldsForLogin(stayOptions, stayChoice, staySplit),
         }),
       });
       if (!loginRes.ok) {
@@ -981,19 +966,13 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
         stayOptions && stayChoice !== 'session' ? describeGrant(loginBody.stay_signed_in, stayChoice) : null;
 
       if (mode === 'session') {
-        handedOver.current = true;
-        try {
-          await onSession?.({
-            token,
-            expiresAt: loginBody.expires_at ?? '',
-            user: loginBody.user ?? null,
-            password: c.password,
-            username: c.username,
-          });
-        } catch (error) {
-          handedOver.current = false;
-          throw error;
-        }
+        await onSession?.({
+          token,
+          expiresAt: loginBody.expires_at ?? '',
+          user: loginBody.user ?? null,
+          password: c.password,
+          username: c.username,
+        });
         finish();
         return;
       }
@@ -1360,7 +1339,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                 autoComplete="current-password"
                 className="cloistr-input"
               />
-              {stayOptions && !passwordOnly && (
+              {stayOptions && (
                 <>
                   <label htmlFor="lf-stay">Stay signed in</label>
                   <select
@@ -1393,10 +1372,10 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                 <button
                   type="button"
                   className="cloistr-btn cloistr-btn-secondary"
-                  onClick={passwordOnly ? dismiss : goBack}
-                  disabled={lfBusy && !passwordOnly}
+                  onClick={goBack}
+                  disabled={lfBusy}
                 >
-                  {passwordOnly ? 'Cancel' : 'Back'}
+                  Back
                 </button>
                 <button
                   type="submit"

@@ -82,7 +82,7 @@ export interface KeySwitcherBootstrap {
    * Returns true on success, false if keys list is empty or minting fails.
    * Only runs on cloistr.xyz origins (parent-domain cookie required).
    */
-  bootstrapKeys: () => Promise<boolean>;
+  bootstrapKeys: (hold?: (account: { pubkey: string; name?: string }) => boolean) => Promise<boolean>;
   /** True while the on-load SSO restore is in flight */
   isResolving: boolean;
   /** Release the gate explicitly (callers set false on success or final failure) */
@@ -363,7 +363,10 @@ export function useKeySwitcherBootstrap(
 
   // --- bootstrapKeys ---
 
-  const bootstrapKeys = useCallback(async (): Promise<boolean> => {
+  // `hold`: asked before the page is connected; true leaves it as it is.
+  const bootstrapKeys = useCallback(async (
+    hold?: (account: { pubkey: string; name?: string }) => boolean,
+  ): Promise<boolean> => {
     // bootstrapKeys drives the signer's nostrconnect/session mint path.
     // It MUST NOT run for NIP-07 sessions: the extension holds the key
     // non-custodially and there is no signer-session cookie to authenticate
@@ -391,6 +394,9 @@ export function useKeySwitcherBootstrap(
           void Promise.resolve(signer.disconnect?.()).catch(() => {});
           return false;
         }
+        // Not disconnected: that tells the signer to forget this app, and the
+        // reload the person is offered needs it.
+        if (hold?.({ pubkey })) return false;
         bindConnection(signer, { restore });
         registerKey({ pubkey, method: 'nip46', bunkerUrl: address }, signer, { activate: true });
         return true;
@@ -456,7 +462,7 @@ export function useKeySwitcherBootstrap(
 
     try {
       const signer = await mintSignerForKey(keyId, activeIdentity.pubkey, true);
-      if (superseded()) {
+      if (superseded() || hold?.(activeIdentity)) {
         void Promise.resolve(signer.disconnect?.()).catch(() => {});
         return false;
       }

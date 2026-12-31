@@ -6,7 +6,7 @@
  * not stay signed in through it either: it goes back to the connection it had,
  * or to none.
  */
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useNostrAuth } from '../auth/index.js';
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
@@ -41,7 +41,10 @@ export function useConnectionGuard(opts: {
   account?: string | null;
   /** Someone signed out, or in as someone else, in another tab: this page has just let go. */
   onSignedOutElsewhere?: () => void;
-}): void {
+}): {
+  /** Let go of the connection on this page only. What a reload needs stays. */
+  letGoHere: () => void;
+} {
   const { authState, signer, registerKey, setKeys, disconnect } = useNostrAuth();
   const act = useRef({ registerKey, setKeys, disconnect });
   act.current = { registerKey, setKeys, disconnect };
@@ -52,6 +55,7 @@ export function useConnectionGuard(opts: {
   const before = useRef({ connected: authState?.isConnected ?? false, signer, pubkey: authState?.pubkey });
   const good = useRef<Good | null>(null);
   const dropping = useRef(false);
+  const keepPairing = useRef(false);
   /** The bunker client key this page is connected with, if any. */
   const clientKey = useRef<string | null>(null);
   /** How things stood when the page took its present connection. */
@@ -69,8 +73,9 @@ export function useConnectionGuard(opts: {
       // Not for a connection refused below: the shared session may be a newer one.
       if (was.connected && own && !dropping.current) clearSharedSessionWrittenHere();
       // Only this page's own: the person's own sign-out deletes any (lib/signOut.ts).
-      if (was.connected) forgetPairing(clientKey.current);
+      if (was.connected && !keepPairing.current) forgetPairing(clientKey.current);
       clientKey.current = null;
+      keepPairing.current = false;
       dropping.current = false;
       return;
     }
@@ -165,6 +170,13 @@ export function useConnectionGuard(opts: {
       stop();
     };
   }, [isConnected, me, keys, signerUrl]);
+
+  const letGoHere = useCallback(() => {
+    dropping.current = true;
+    keepPairing.current = true;
+    void act.current.disconnect();
+  }, []);
+  return { letGoHere };
 }
 
 /** Empty when nobody is signed in to the signer, or it does not say in time. */

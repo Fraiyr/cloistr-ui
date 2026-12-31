@@ -35,6 +35,7 @@ import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
 import { planPageLoadRestore } from './authRestorePolicy.js';
 import { useRelayReconnect } from '../lib/useRelayReconnect.js';
 import { AuthPendingView, AuthRestoreGate } from './AuthRestoreGate.js';
+import { StillSignedInNotice, useContinuedSignedOut, type HeldAccount } from './ContinuedSignedOut.js';
 import { useSignerSessionHint } from '../lib/useSignerSessionHint.js';
 import type { SignerSessionHint } from '../lib/useSignerSessionHint.js';
 import { SignerReauthPrompt } from './SignerReauthPrompt.js';
@@ -188,11 +189,16 @@ export interface SharedAuthProviderProps {
    * reached, such as one with a valid token of its own. Default true.
    *
    * The app then decides, from `useSharedSession()`:
-   * - While `isResolving` is true the person is not known to be signed out. Do
-   *   not show a signed-out page or a sign-in form.
+   * - Until `restoreSettled` is true the person is not known to be signed out. Do
+   *   not show a signed-out page or a sign-in form. Not `isResolving`: it can
+   *   turn false a moment before the connection shows.
+   * - `signerUnreachable` is not signed out either: offer `retrySignerConnect()`.
    * - Show data by the app's own token only if that token's person is the one in
-   *   `getSharedSession()`, and nobody has signed out since it was saved
-   *   (`signedOutAt()`). Otherwise it may be someone else's.
+   *   `getSharedSession()`. Otherwise it may be someone else's. Look again
+   *   whenever that may have changed: when the page is shown or gets the focus,
+   *   and on `useIdentityChange`.
+   * - And only if nobody has signed out since the token was saved:
+   *   `signedOutAt()` on opening, `onSignedOutElsewhere()` while it is open.
    * - Nothing can be signed until `authState.isConnected`.
    */
   gate?: boolean;
@@ -209,10 +215,9 @@ interface SharedSessionContextValue {
   /** Whether running on a cloistr.xyz domain */
   isCloistrDomain: boolean;
   /**
-   * True while the on-load SSO restore is still in flight. Apps MUST wait for
-   * this to be false before deciding the user is logged out / redirecting to a
-   * login screen — otherwise they redirect before the silent .cloistr.xyz SSO
-   * completes, which reads as "no session persistence across pages".
+   * True while the on-load SSO restore, or a "Try again", is in flight: for a
+   * "signing you in" indicator. To decide that the user is signed out, or to
+   * redirect to a login screen, wait for `restoreSettled` instead.
    */
   isResolving: boolean;
   /**
@@ -403,12 +408,14 @@ function SessionSyncInner({
   // Saves the shared session with each new connection, refuses one that a
   // sign-out or Cancel has overtaken, and clears it on disconnect.
   useConnectionGuard({ ownsSharedSession: true, signerUrl });
+  const signedOutChoice = useContinuedSignedOut();
+  const { chosen: goesOnSignedOut, choose: goOnSignedOut, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   /**
    * SSO bootstrap: resolve the shared `.cloistr.xyz` signer session on load.
    * Delegates the key-list + signer mint to bootstrapKeys() from the shared hook.
    */
-  const attemptSsoConnect = useCallback(async (): Promise<boolean> => {
+  const attemptSsoConnect = useCallback(async (hold?: (account: HeldAccount) => boolean): Promise<boolean> => {
     // Bounded retry with backoff and full jitter. A NIP-46 connect failing once
     // is almost always transient — a relay socket that died while the phone was
     // backgrounded — and the previous code gave up after ONE attempt and handed
@@ -420,7 +427,7 @@ function SessionSyncInner({
     return withSignerRetry(async () => {
       // bootstrapKeys returns false when the user is not authenticated (401)
       // or has no keys. It throws for actual connection failures.
-      return await bootstrapKeys();
+      return await bootstrapKeys(hold);
     }, { attempts: 3, baseDelayMs: 600, maxDelayMs: 2500 });
   }, [bootstrapKeys]);
 
@@ -429,14 +436,16 @@ function SessionSyncInner({
    * connectWithLockedKeyRecovery). Any other failure is rethrown unchanged.
    */
   const connectWithRecovery = useCallback(
-    () =>
+    (hold?: (account: HeldAccount) => boolean) =>
       connectWithLockedKeyRecovery({
-        connect: attemptSsoConnect,
+        connect: () => attemptSsoConnect(hold),
         probe: () => probeSignerApi(signerUrl),
         unseal: () => unsealSession(signerUrl),
-        requestReauth,
+        // No sign-in prompt over the page of someone who went on signed out.
+        requestReauth: () =>
+          hold && goesOnSignedOut() ? Promise.reject(new Error('continued signed out')) : requestReauth(),
       }),
-    [attemptSsoConnect, requestReauth, signerUrl],
+    [attemptSsoConnect, requestReauth, signerUrl, goesOnSignedOut],
   );
 
   const [signerUnreachable, setSignerUnreachable] = useState(false);
@@ -460,6 +469,7 @@ function SessionSyncInner({
     const run = ++retryRun.current;
     const current = () => run === retryRun.current;
     setSignerUnreachable(false);
+    endSignedOutChoice();
     // The restore does not raise authState.isConnecting (it connects the page
     // only once it has been checked), and "Try again" must show it is working.
     setRetrying(true);
@@ -490,37 +500,49 @@ function SessionSyncInner({
       setRetrying(false);
     }
     return ok;
-  }, [connectWithRecovery]);
+  }, [connectWithRecovery, endSignedOutChoice]);
 
   // restoreSettled: true once the signer is connected or the restore
   // definitely failed. Covers the React render gap between isResolving
   // clearing and authState.isConnected propagating.
   useEffect(() => {
-    if (authState.isConnected) setRestoreSettled(true);
-  }, [authState.isConnected]);
+    if (!authState.isConnected) return;
+    setRestoreSettled(true);
+    endSignedOutChoice();
+  }, [authState.isConnected, endSignedOutChoice]);
+
+  /** The page-load restore is running; it says itself how it ended. */
+  const restoring = useRef(false);
 
   useEffect(() => {
     const wasConnecting = prevIsConnectingRef.current;
     prevIsConnectingRef.current = authState.isConnecting;
-    if (wasConnecting && !authState.isConnecting && !authState.isConnected) {
-      if (hasSharedSession()) setSignerUnreachable(true);
+    // A sign-in that failed says nothing about a restore still under way, nor
+    // about the signer of someone who went on signed out.
+    if (wasConnecting && !authState.isConnecting && !authState.isConnected && !restoring.current) {
+      if (hasSharedSession() && !goesOnSignedOut()) setSignerUnreachable(true);
       setRestoreSettled(true);
     }
-  }, [authState.isConnecting, authState.isConnected]);
+  }, [authState.isConnecting, authState.isConnected, goesOnSignedOut]);
 
-  // The person would rather not wait. The session stays; the restore goes on,
-  // and signs them in if it still succeeds.
+  // The person would rather not wait. The session stays, and the restore may
+  // still finish, but it does not take the page over (ContinuedSignedOut.tsx).
   const stopWaiting = useCallback(() => {
+    goOnSignedOut();
     setRestoreSettled(true);
     setIsResolving(false);
-  }, [setIsResolving]);
+  }, [goOnSignedOut, setIsResolving]);
 
   const attemptAutoConnect = useCallback(async () => {
+    // This function changes while the restore runs, and is then called again.
+    // The restore clears isResolving itself when it ends.
+    if (restoring.current && !isAuthenticated) return;
     if (autoConnectAttempted.current || isAuthenticated || authState.isConnecting) {
       setIsResolving(false);
       return;
     }
     autoConnectAttempted.current = true;
+    restoring.current = true;
 
     try {
       // Check the shared session cookie first to detect NIP-07 sessions before
@@ -557,7 +579,7 @@ function SessionSyncInner({
 
       // 1. SSO first: silent reconnect via the signer session (NIP-46 / nostrconnect).
       try {
-        if (await connectWithRecovery()) {
+        if (await connectWithRecovery(hold)) {
           setSignerUnreachable(false);
           onAutoConnectComplete?.(true);
           return;
@@ -579,6 +601,7 @@ function SessionSyncInner({
         const signedOut = error instanceof SignedOutError;
         if (
           !signedOut &&
+          !goesOnSignedOut() &&
           classifyRestoreOutcome({ connected: connectedRef.current, hasSession: !!session }) === 'signer-unreachable'
         ) {
           setSignerUnreachable(true);
@@ -594,9 +617,10 @@ function SessionSyncInner({
       onAutoConnectComplete?.(false, session?.pubkey);
     } finally {
       // Restore settled (success OR failure) — release the login gate.
+      restoring.current = false;
       setIsResolving(false);
     }
-  }, [isAuthenticated, authState.isConnecting, connectWithRecovery, onAutoConnectComplete, setIsResolving]);
+  }, [isAuthenticated, authState.isConnecting, connectWithRecovery, onAutoConnectComplete, setIsResolving, goesOnSignedOut, hold]);
 
   // Safety cap in its own effect so it cannot restart when attemptAutoConnect
   // changes identity during the restore handshake. autoConnect and
@@ -673,6 +697,9 @@ function SessionSyncInner({
         >
           {children}
         </IdentityBoundary>
+      )}
+      {signedOutChoice.held && !authState.isConnected && (
+        <StillSignedInNotice account={signedOutChoice.held} signerUrl={signerUrl} onDismiss={signedOutChoice.dismiss} />
       )}
       {/* Outside the gate on purpose: a locked key found during the on-load
           restore must be able to ask while the gate is still up. */}

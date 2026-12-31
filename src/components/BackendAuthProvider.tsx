@@ -26,6 +26,7 @@
  */
 
 import { IdentityBoundary } from './IdentityBoundary.js';
+import { StillSignedInNotice, useContinuedSignedOut } from './ContinuedSignedOut.js';
 import {
   createContext,
   useContext,
@@ -278,12 +279,15 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   //
   // `account`: after a reload the app may show someone by its own token alone.
   const signOutHereRef = useRef<() => void>(() => {});
-  useConnectionGuard({
+  const { letGoHere } = useConnectionGuard({
     ownsSharedSession: false,
     signerUrl: config.signerUrl,
     account: token ? user?.pubkey : null,
     onSignedOutElsewhere: () => signOutHereRef.current(),
   });
+
+  const signedOutChoice = useContinuedSignedOut();
+  const { choose: goOnSignedOut, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   // ==========================================
   // Utilities
@@ -543,9 +547,12 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       retryLater();
       return false;
     }
+    // They went on signed out while this was being asked. The token stays, for
+    // the reload the page offers.
+    if (hold({ pubkey: storedUser.pubkey })) return false;
     showSession(storedToken, storedExpiry, storedUser);
     return true;
-  }, [config.apiBase, config.tokenInfoEndpoint, clearAuth, dropToken, expireToken, followStorage, refreshToken, retryLater, showSession]);
+  }, [config.apiBase, config.tokenInfoEndpoint, clearAuth, dropToken, expireToken, followStorage, refreshToken, retryLater, showSession, hold]);
 
   validateRef.current = validateToken;
   resumeRef.current = () => {
@@ -962,7 +969,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       setIsResolving(false);
     }, 30_000);
 
-    bootstrapKeys().then((ok) => {
+    bootstrapKeys(hold).then((ok) => {
       if (!ok) { clearTimeout(safetyCap); setRestoreSettled(true); setIsResolving(false); }
       // If ok, the ssoSigner effect fires once the signer is registered and
       // releases isResolving after the backend exchange. safetyCap bounds
@@ -974,7 +981,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
     });
 
     return () => clearTimeout(safetyCap);
-  }, [bootstrapKeys, setIsResolving]);
+  }, [bootstrapKeys, setIsResolving, hold]);
 
   // Once bootstrap (or any other path) yields a live signer, exchange it for
   // the backend JWT.
@@ -1010,7 +1017,24 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   // skipped because initAuth already validated a stored token.
   useEffect(() => {
     if (token) setRestoreSettled(true);
-  }, [token]);
+    if (token) endSignedOutChoice();
+  }, [token, endSignedOutChoice]);
+
+  // The person would rather not wait. The session stays, but whatever is still
+  // on its way does not take the page over (ContinuedSignedOut.tsx).
+  const stopWaiting = useCallback(() => {
+    goOnSignedOut();
+    const known = authStateRef.current;
+    if (known?.isConnected && known.pubkey) {
+      // The signer has answered; this app's own server has not. Drop that sign-in.
+      hold({ pubkey: known.pubkey });
+      signOutCountRef.current += 1;
+      exchangedSignerRef.current = ssoSignerRef.current;
+      letGoHere();
+    }
+    setRestoreSettled(true);
+    setIsResolving(false);
+  }, [goOnSignedOut, hold, letGoHere, setIsResolving]);
 
   // ==========================================
   // SharedSessionContext value (mirrors SharedAuthProvider)
@@ -1099,17 +1123,19 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
         {restoreView === 'pending' ? (
           <AuthPendingView />
         ) : restoreView === 'gate' ? (
-          <AuthRestoreGate
-            onContinue={() => {
-              setRestoreSettled(true);
-              setIsResolving(false);
-            }}
-          />
+          <AuthRestoreGate onContinue={stopWaiting} />
         ) : (
           // By the app's own login: what the page shows belongs to its token.
           <IdentityBoundary person={user?.pubkey ?? null} remount={remountOnIdentityChange}>
             {children}
           </IdentityBoundary>
+        )}
+        {signedOutChoice.held && !user && (
+          <StillSignedInNotice
+            account={signedOutChoice.held}
+            signerUrl={config.signerUrl}
+            onDismiss={signedOutChoice.dismiss}
+          />
         )}
       </BackendAuthContext.Provider>
     </SharedSessionContext.Provider>

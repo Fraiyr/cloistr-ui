@@ -84,7 +84,9 @@ export async function switchAfterSaving(
  * to them. An account switch waits for it, at most 2 s. It runs once more, and
  * is not waited for, at the moment the page changes hands, for what was typed in
  * between; so it must be safe to run twice, and is best done without waiting:
- * write to `sessionStorage` first, send anything anywhere after that.
+ * write to `sessionStorage` first, send anything anywhere after that. In that
+ * second run the signer already belongs to the new person: save the work as it
+ * is, and neither encrypt nor sign it.
  *
  * It does not run when the person signs out: what may stay behind on a shared
  * computer then is the app's decision.
