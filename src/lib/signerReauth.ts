@@ -82,8 +82,12 @@ function isTimeout(err: unknown): boolean {
  * the whole trailing word, because @cloistr/auth rewraps the code and keeps
  * only the message, and a policy refusal ("not authorized by policy") must
  * still pass through.
+ *
+ * A grant also ends with the web sign-in that made it. The signer then says so in
+ * these exact words. If the person has signed in again since, in any app, a fresh
+ * session is enough; if not, they are asked to.
  */
-const GRANT_GONE_MESSAGE = /(^|: )unauthorized$/;
+const GRANT_GONE_MESSAGE = /(^|: )(unauthorized|this sign-in has ended, sign in again)$/;
 
 function isGrantGone(err: unknown): boolean {
   return err instanceof Error && GRANT_GONE_MESSAGE.test(err.message);

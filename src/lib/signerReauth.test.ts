@@ -478,6 +478,44 @@ describe('a replaced session (signer: one live grant per key) recovers silently'
   });
 });
 
+describe('the sign-in that made the session has ended', () => {
+  const ended = () => signerError('SIGN_EVENT_FAILED', 'Failed to sign event: this sign-in has ended, sign in again');
+  const silent = () => signerError('SIGN_EVENT_FAILED', 'Failed to sign event: Request timed out after 30000ms (relays: wss://r)');
+  /** The real probe, against a signer where this browser is signed in or not. */
+  const setUp = (failure: () => Error, signedIn: boolean) => {
+    const now = { signedIn };
+    const fresh = fakeSigner();
+    const inner = fakeSigner({ signEvent: vi.fn(async () => { throw failure(); }) });
+    const requestReauth = vi.fn(async () => { now.signedIn = true; });
+    const s = wrapSignerWithReauth(inner, {
+      probe: () => probeSignerApi('https://s', signerAt({ '/api/v1/session': () => sessionSays(now.signedIn)() })),
+      remint: vi.fn(async () => {
+        if (!now.signedIn) throw new Error('nostrconnect/session failed: 401');
+        return fresh;
+      }),
+      requestReauth,
+    });
+    return { s, fresh, requestReauth };
+  };
+
+  it.each([['the signer says so', ended], ['the signer is silent, its key locked', silent]])(
+    '%s: asks the person to sign in, then completes the call',
+    async (_what, failure) => {
+      const { s, fresh, requestReauth } = setUp(failure, false);
+      await s.signEvent(ev);
+      expect(requestReauth).toHaveBeenCalledOnce();
+      expect(fresh.signEvent).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('signed in again meanwhile, in another app: a fresh session, with no prompt', async () => {
+    const { s, fresh, requestReauth } = setUp(ended, true);
+    await s.signEvent(ev);
+    expect(requestReauth).not.toHaveBeenCalled();
+    expect(fresh.signEvent).toHaveBeenCalledOnce();
+  });
+});
+
 describe('sessions opened through the sign-in form get recovery too', () => {
   // Measured live 2026-10-12: recovery was attached only by the page-load
   // restore, so a user who signed in through the form and kept working got a
