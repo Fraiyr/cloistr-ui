@@ -36,6 +36,9 @@ vi.mock('../auth/index.js', () => ({
   isNip07Supported: () => false,
 }));
 
+/** Who the shared cookie names. */
+let shared: { method: 'nip46'; pubkey: string } | null = null;
+
 vi.mock('./session.js', () => ({
   beginSignIn: () => ({ done() {}, abandon() {} }),
   beginRestore: () => ({ at: 0, marked: false, held: null }),
@@ -47,6 +50,7 @@ vi.mock('./session.js', () => ({
   clearSignedOut: () => {},
   isCloistrDomain: () => true,
   getActivePubkeyCookie: () => null,
+  getSharedSession: () => shared,
   setActivePubkeyCookie: vi.fn(),
 }));
 
@@ -78,13 +82,17 @@ function Capture() {
   return null;
 }
 
-describe('bootstrapKeys response classification', () => {
+describe.each([
+  ['nobody in the shared cookie', null],
+  ['someone in the shared cookie', { method: 'nip46', pubkey: 'ab'.repeat(32) }],
+] as const)('bootstrapKeys response classification, %s', (_who, named) => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
     capturedBootstrapKeys = null;
+    shared = named;
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     container = document.createElement('div');
@@ -108,11 +116,18 @@ describe('bootstrapKeys response classification', () => {
         ? Promise.resolve({ ok: true, status: 200, json: async () => ({ authenticated: true }) })
         : keys());
 
-  it('signed out: returns false without ever requesting /api/v1/keys (0.50.6)', async () => {
+  it('signed out: returns false, and asks for the keys only if the cookie names someone (0.50.6)', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ authenticated: false }) });
     await expect(capturedBootstrapKeys!()).resolves.toBe(false);
     const urls = fetchMock.mock.calls.map((c) => c[0] as string);
-    expect(urls.some((u) => u.endsWith('/api/v1/keys'))).toBe(false);
+    expect(urls.some((u) => u.endsWith('/api/v1/keys'))).toBe(named !== null);
+  });
+
+  it('does not wait for the session before asking for the keys, if the cookie names someone', async () => {
+    fetchMock.mockReturnValue(new Promise(() => {}));
+    void capturedBootstrapKeys!();
+    const urls = fetchMock.mock.calls.map((c) => (c[0] as string).replace('https://signer.test', ''));
+    expect(urls).toEqual(named ? ['/api/v1/session', '/api/v1/keys'] : ['/api/v1/session']);
   });
 
   it('401 returns false (not authenticated)', async () => {

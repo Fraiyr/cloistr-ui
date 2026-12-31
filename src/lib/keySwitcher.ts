@@ -419,8 +419,11 @@ export function useKeySwitcherBootstrap(
     // be alive, and restoring it would sign them straight back in.
     if (isSignedOut()) return false;
 
-    // Session first: a signed-out page must never request /api/v1/keys (401).
-    const listed = await fetchSignerKeysIfSignedIn(signerUrl);
+    // A signed-out page must never request /api/v1/keys (401), so the keys are
+    // asked for beside the session only when the shared cookie names someone.
+    const listed = await fetchSignerKeysIfSignedIn(signerUrl, undefined, {
+      expectSignedIn: getSharedSession() !== null,
+    });
     if (listed === null) return false;
     const signerKeys = listed as SignerKey[];
 

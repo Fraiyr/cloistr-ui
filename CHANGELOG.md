@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.2
+
+- Performance: signing in on a page load is one round trip to the signer shorter: its session and its key list are asked for at the same time when the shared session names someone. A signed-out browser still asks only for the session.
+
 ## 0.59.1
 
 - Fix: `BackendAuthProvider` (Mail) tries the signer three times on a page load, as `SharedAuthProvider` does. If it still cannot be reached, the page says "Could not sign you in automatically. We could not finish signing you in. You have not been signed out." with "Try again" and "Continue signed out". It showed the person as signed out after one failure, such as a 503 during a signer update.

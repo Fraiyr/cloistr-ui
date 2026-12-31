@@ -122,19 +122,30 @@ export async function probeSignerSession(
  * The signer's key list, or null when nobody is signed in. Probes the session
  * first so a signed-out page never requests /api/v1/keys. Throws
  * CONNECTION_FAILED when the signer cannot be reached.
+ *
+ * `expectSignedIn`: this browser holds a Cloistr sign-in, so ask for the keys
+ * at the same time, which saves a round trip on every page load. The session's
+ * answer still decides; the keys are only read once it says signed in. Pass it
+ * only on such evidence: a signed-out browser gets a 401 in the console.
  */
 export async function fetchSignerKeysIfSignedIn(
   signerUrl: string,
   fetchFn: FetchLike = (i, init) => fetch(i, init),
+  { expectSignedIn = false }: { expectSignedIn?: boolean } = {},
 ): Promise<unknown[] | null> {
-  const session = await probeSignerSession(signerUrl, fetchFn);
+  const askKeys = () => fetchFn(`${signerUrl}/api/v1/keys`, { credentials: 'include' });
+  const probing = probeSignerSession(signerUrl, fetchFn);
+  const early = expectSignedIn ? askKeys() : null;
+  // Not awaited when the session says no: its failure must not go unhandled.
+  early?.catch(() => {});
+  const session = await probing;
   if (session === 'signed-out') return null;
   const unreachable = (why: string) =>
     Object.assign(new Error(`CONNECTION_FAILED: ${why}`), { code: 'CONNECTION_FAILED' });
   if (session === 'unreachable') throw unreachable('signer unreachable');
   let res: Response;
   try {
-    res = await fetchFn(`${signerUrl}/api/v1/keys`, { credentials: 'include' });
+    res = await (early ?? askKeys());
   } catch {
     throw unreachable('signer unreachable');
   }
