@@ -409,7 +409,7 @@ function SessionSyncInner({
   // sign-out or Cancel has overtaken, and clears it on disconnect.
   useConnectionGuard({ ownsSharedSession: true, signerUrl });
   const signedOutChoice = useContinuedSignedOut();
-  const { chosen: goesOnSignedOut, choose: goOnSignedOut, reset: endSignedOutChoice, hold } = signedOutChoice;
+  const { chosen: goesOnSignedOut, choose: goOnSignedOut, chooseOnUse, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   /**
    * SSO bootstrap: resolve the shared `.cloistr.xyz` signer session on load.
@@ -623,13 +623,17 @@ function SessionSyncInner({
   }, [isAuthenticated, authState.isConnecting, connectWithRecovery, onAutoConnectComplete, setIsResolving, goesOnSignedOut, hold]);
 
   // Safety cap in its own effect so it cannot restart when attemptAutoConnect
-  // changes identity during the restore handshake. autoConnect and
-  // setIsResolving are both stable, so this fires once on mount.
+  // changes identity during the restore handshake. Its dependencies
+  // are all stable, so this fires once on mount.
   useEffect(() => {
     if (autoConnect === false) return;
-    const safety = setTimeout(() => { setRestoreSettled(true); setIsResolving(false); }, SSO_SAFETY_CAP_MS);
+    const safety = setTimeout(() => {
+      if (restoring.current && !connectedRef.current && !goesOnSignedOut()) chooseOnUse();
+      setRestoreSettled(true);
+      setIsResolving(false);
+    }, SSO_SAFETY_CAP_MS);
     return () => clearTimeout(safety);
-  }, [autoConnect, setIsResolving]);
+  }, [autoConnect, setIsResolving, goesOnSignedOut, chooseOnUse]);
 
   useEffect(() => {
     if (autoConnect === false) {

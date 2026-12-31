@@ -692,6 +692,88 @@ describe('"Continue signed out": a restore that still succeeds does not take the
   }, 15000);
 });
 
+// From cloistr-audit's review of !114: the wait ends by itself after 30 s.
+describe('the app shown at the limit of the wait, then the signer answers', () => {
+  const notice = () => document.querySelector('.cloistr-signout-notice')?.textContent ?? null;
+  const key = (k: string, more = {}) =>
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...more }));
+  const event = (type: string) => document.body.dispatchEvent(new Event(type, { bubbles: true }));
+  let verify: Promise<void>;
+  async function shownAtTheLimit(provider: ReactNode) {
+    await mount(provider, () => expect(links).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(31_000);
+    await soon(() => expect(restore).toBeTypeOf('function'));
+    await settle();
+  }
+  const viaShared = () => h(SharedAuthProvider, { signerUrl: SIGNER, children: h(Page) });
+  const viaBackend = () => h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Page) });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    verify = Promise.resolve();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
+      if (!String(u).endsWith('/auth/verify')) return base(u, i);
+      await verify;
+      const expires_at = new Date(Date.now() + 3600e3).toISOString();
+      return new Response(JSON.stringify({ access_token: 'TX', expires_at, user: { pubkey: X } }));
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const providers = [
+    ['SharedAuthProvider', viaShared, null],
+    ['BackendAuthProvider', viaBackend, 'TX'],
+  ] as const;
+  const uses = [
+    ['typing', () => key('a')],
+    ['typing on a screen keyboard', () => event('input')],
+    ['a click', () => document.body.click()],
+    ['a paste', () => event('paste')],
+  ] as const;
+
+  it.each(providers.flatMap(([name, provider]) => uses.map(([what, use]) => [name, what, provider, use] as const)))(
+    '%s, after %s: the page stays signed out and says who is signed in',
+    async (_name, _what, provider, use) => {
+      await shownAtTheLimit(provider());
+      use();
+      links[0].approve(X);
+      await soon(() => expect(notice()).toContain('You are signed in as'));
+      await settle();
+      expect([signedInAs(), localStorage.getItem('access_token'), shared()]).toEqual([null, null, X]);
+    },
+    15000,
+  );
+
+  it.each(providers)('%s, nothing done but looking around: signed in', async (_name, provider, token) => {
+    await shownAtTheLimit(provider());
+    for (const type of ['mousemove', 'pointermove', 'wheel', 'scroll', 'touchmove', 'focus']) event(type);
+    for (const k of ['ArrowDown', 'PageDown', 'End', 'Tab', ' ', 'Shift']) key(k);
+    key('c', { ctrlKey: true });
+    links[0].approve(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    await soon(() => expect(localStorage.getItem('access_token')).toBe(token));
+    expect(notice()).toBeNull();
+    // Signed in: from here on using the page means nothing.
+    key('a');
+    await settle();
+    expect([signedInAs(), notice()]).toEqual([X, null]);
+  }, 15000);
+
+  it("BackendAuthProvider, used between the signer's answer and the app's own server's", async () => {
+    let answer!: () => void;
+    verify = new Promise((r) => (answer = r));
+    await shownAtTheLimit(viaBackend());
+    links[0].approve(X);
+    await soon(() => expect(signedInAs()).toBe(X));
+    await settle();
+    key('a');
+    answer();
+    await soon(() => expect(notice()).toContain('You are signed in as'));
+    await settle();
+    expect([signedInAs(), localStorage.getItem('access_token'), shared()]).toEqual([null, null, X]);
+  }, 15000);
+});
+
 describe('gate={false}: the restore is not called over while it runs', () => {
   it('through a sign-in that was tried and refused meanwhile', async () => {
     let refuse!: (e: Error) => void;

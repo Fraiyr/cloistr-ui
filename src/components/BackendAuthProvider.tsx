@@ -287,7 +287,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   });
 
   const signedOutChoice = useContinuedSignedOut();
-  const { choose: goOnSignedOut, reset: endSignedOutChoice, hold } = signedOutChoice;
+  const { chosen: goesOnSignedOut, choose: goOnSignedOut, chooseOnUse, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   // ==========================================
   // Utilities
@@ -633,6 +633,11 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       const authResult = await verifyResponse.json();
 
       stopIfOvertaken(authResult.user.pubkey);
+      // They have begun to use the page signed out (ContinuedSignedOut.tsx).
+      if (!('signIn' in origin) && hold({ pubkey: authResult.user.pubkey })) {
+        letGoHere();
+        throw new Error('Went on signed out before sign-in finished');
+      }
 
       // Store auth data
       noteTokenSaved(authResult.access_token);
@@ -651,7 +656,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
         origin,
       );
     },
-    [config.apiBase, config.challengeEndpoint, config.verifyEndpoint, showSession]
+    [config.apiBase, config.challengeEndpoint, config.verifyEndpoint, showSession, hold, letGoHere]
   );
 
   const loginWithExtension = useCallback(async () => {
@@ -926,6 +931,13 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
   // effect below picks up the minted signer and drives the backend JWT exchange.
   // Runs for EVERY session method — see the note in the gate below.
   const bootstrapAttempted = useRef(false);
+  // Its own, not the effect's below: that runs again when bootstrapKeys changes
+  // during the restore, and took the limit away with it.
+  const safetyCapRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(safetyCapRef.current), []);
+  useEffect(() => {
+    if (restoreSettled) clearTimeout(safetyCapRef.current);
+  }, [restoreSettled]);
   useEffect(() => {
     const session = getSharedSession();
 
@@ -964,24 +976,24 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
     // Safety cap: bound restoreSettled so the gate cannot hold forever if the
     // bootstrap or backend exchange hangs. Same 30s window as
     // SharedAuthProvider's SSO_SAFETY_CAP_MS. Cleared on any normal resolution.
-    const safetyCap = setTimeout(() => {
+    safetyCapRef.current = setTimeout(() => {
+      if (!tokenRef.current && !goesOnSignedOut()) chooseOnUse();
       setRestoreSettled(true);
       setIsResolving(false);
     }, 30_000);
 
     bootstrapKeys(hold).then((ok) => {
-      if (!ok) { clearTimeout(safetyCap); setRestoreSettled(true); setIsResolving(false); }
+      if (!ok) { clearTimeout(safetyCapRef.current); setRestoreSettled(true); setIsResolving(false); }
       // If ok, the ssoSigner effect fires once the signer is registered and
       // releases isResolving after the backend exchange. safetyCap bounds
       // the whole flow (bootstrap + backend JWT exchange).
     }).catch(() => {
-      clearTimeout(safetyCap);
+      clearTimeout(safetyCapRef.current);
       setRestoreSettled(true);
       setIsResolving(false);
     });
 
-    return () => clearTimeout(safetyCap);
-  }, [bootstrapKeys, setIsResolving, hold]);
+  }, [bootstrapKeys, setIsResolving, hold, goesOnSignedOut, chooseOnUse]);
 
   // Once bootstrap (or any other path) yields a live signer, exchange it for
   // the backend JWT.

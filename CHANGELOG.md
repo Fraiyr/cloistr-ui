@@ -7,8 +7,10 @@
 - Fix: `StaySignedInManager` names the account it shows when it ends its sign-ins, so a page left open cannot end those of someone who has signed in since. It needs a signer that knows the `X-Cloistr-Account` header, and works as before with one that does not. An app with its own page: `loadStaySignedIn` returns the list and the account, to pass to `revokeAllStaySignedIn`.
 - Fix: a sign-out in another app also ends a sign-in that took more than one attempt, after a sign-out stamped by a clock that ran ahead.
 - Feature: when signing in on a page load takes more than 10 s, "Signing you in securely" says so and offers "Try again" (a reload) and "Continue signed out". Continuing shows the app and does not end the session. If the signer still answers, the page stays signed out and says "You are signed in as X", with "Reload".
+- Fix: the same when the app is shown after 30 s without an answer and the person has typed, clicked or pasted something there. If they have not, a late answer still signs them in.
 - Feature: `gate={false}` on `SharedAuthProvider`: the app is never replaced by "Signing you in securely" and decides itself, from `restoreSettled` in `useSharedSession()`. Default unchanged. What such an app must check first is written at the option.
 - Fix: `isResolving` and `restoreSettled` no longer say that the page-load sign-in is over while it still runs, after the app re-rendered or a sign-in was tried and given up meanwhile.
+- Fix: `BackendAuthProvider` keeps its 30 s limit on the page-load sign-in when the page re-renders meanwhile.
 - Fix: a sign-in that worked is not given up when the page that held the Sign In dialog goes as it connects.
 
 ## 0.58.4
