@@ -221,13 +221,28 @@ describe('a key this page does not know, and the signer does not answer', () => 
     ['out', () => (session.noteSignOut(), session.clearSharedSession())],
     ['out and in with the same key', () => (session.noteSignOut(), signIn(B))],
   ])('someone has signed %s since: not asked again', async (_what, then) => {
+    const kept = sessionStorage.getItem('cloistr:signout:named')!;
     then();
     const now = shared();
     vi.stubGlobal('fetch', works);
     alertButton('Try again').click();
     await vi.waitFor(() => expect(alert()).toBeNull());
+    expect(asked).toHaveLength(0);
+    // The same when the page is loaded anew instead.
+    sessionStorage.setItem('cloistr:signout:named', kept);
     await reload();
     expect([asked.length, alert(), shared(), holds]).toEqual([0, null, now, 'account-a']);
+  });
+
+  it('somebody else signs in while the signer is still being asked: theirs stays', async () => {
+    const C = '12'.repeat(32);
+    vi.stubGlobal('fetch', async (u: string, i: RequestInit) => {
+      const answer = await works(u, i);
+      signIn(C);
+      return answer;
+    });
+    await reload();
+    expect([asked.length, shared()]).toEqual([1, C]);
   });
 });
 
