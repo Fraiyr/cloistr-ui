@@ -23,13 +23,14 @@ interface Link {
   answer(): void;
   signer: { disconnect: ReturnType<typeof vi.fn> } | null;
 }
-const relay = vi.hoisted(() => ({ links: [] as unknown[], holdAnswers: false }));
+const relay = vi.hoisted(() => ({ links: [] as unknown[], holdAnswers: false, introduced: [] as unknown[] }));
 const links = relay.links as Link[];
 
 vi.mock('@cloistr/auth', async (orig) => {
   const real = await orig<typeof import('@cloistr/auth')>();
   const { Nip46Error } = real;
-  const startNostrConnect = () => {
+  const startNostrConnect = (params?: object) => {
+    relay.introduced.push(params);
     let approve!: (s: unknown) => void;
     let refuse!: (e: Error) => void;
     const approved = new Promise<unknown>((res, rej) => ((approve = res), (refuse = rej)));
@@ -65,8 +66,8 @@ vi.mock('@cloistr/auth', async (orig) => {
       const ctx = real.useNostrAuth();
       return {
         ...ctx,
-        connectViaNostrConnect: async (_p: unknown, onUri: (u: string, s: unknown) => void) => {
-          const link = startNostrConnect();
+        connectViaNostrConnect: async (params: object, onUri: (u: string, s: unknown) => void) => {
+          const link = startNostrConnect(params);
           onUri(link.uri, link);
           try {
             const signer = (await link.approved) as never;
@@ -187,6 +188,7 @@ beforeAll(() => jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' }));
 beforeEach(async () => {
   links.length = 0;
   relay.holdAnswers = false;
+  relay.introduced.length = 0;
   closed = 0;
   onVerify = () => {};
   document.cookie.split(';').forEach((c) => {
@@ -840,5 +842,18 @@ describe('gate={false}: the restore is not called over while it runs', () => {
     links[0].approve(X);
     await soon(() => expect(signedInAs()).toBe(X));
     await soon(() => expect([resolving, settled]).toEqual([false, true]));
+  });
+});
+
+describe('the app introduces itself at every connect', () => {
+  const tasks = { appName: 'Cloistr Tasks', appUrl: 'https://tasks.cloistr.xyz' };
+  it('the restore', async () => {
+    await mount(h(SharedAuthProvider, { signerUrl: SIGNER, children: h(Page) }), () => expect(links).toHaveLength(1));
+    expect(relay.introduced).toEqual([tasks]);
+  });
+  it('the Sign In dialog', async () => {
+    await mount(h(SharedAuthProvider, { signerUrl: SIGNER, autoConnect: false, children: h(Page) }));
+    await startPasswordSignIn();
+    expect(relay.introduced).toEqual([tasks]);
   });
 });

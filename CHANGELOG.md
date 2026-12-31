@@ -2,6 +2,7 @@
 
 ## 0.59.2
 
+- Fix: our apps give the signer their name and address when they connect. They were "Unnamed app" in the person's list of connected apps. An app that connects by itself can do the same with `appName` and `appUrl`.
 - Performance: signing in on a page load is one round trip to the signer shorter: its session and its key list are asked for at the same time when the shared session names someone. A signed-out browser still asks only for the session.
 
 ## 0.59.1

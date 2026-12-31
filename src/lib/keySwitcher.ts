@@ -42,6 +42,7 @@ import {
   signInSavedSince,
 } from './session.js';
 import { isSwitchWaiting, switchAfterSaving } from './beforeIdentityChange.js';
+import { ownApp } from './ownApp.js';
 import { bindConnection } from './connectionOrigin.js';
 import { forgetPairing, readPairing } from './bunkerPairing.js';
 import { signerRefused } from './bunkerAddress.js';
@@ -284,13 +285,13 @@ export function useKeySwitcherBootstrap(
         // or a newer sign-in, and must be checked BEFORE the app is connected
         // through it. Its failure must not clear a newer sign-in's signer.
         const start = detached
-          ? async (_params: undefined, cb: typeof onUri) => {
-              const session = startNostrConnect();
+          ? async (params: ReturnType<typeof ownApp>, cb: typeof onUri) => {
+              const session = startNostrConnect(params);
               await cb(session.uri, session);
               await session.approved;
             }
           : connectViaNostrConnect;
-        connectDone = start(undefined, onUri).catch((err) => {
+        connectDone = start(ownApp(), onUri).catch((err) => {
           if (!ncSessionRef) reject(err);
         });
       });

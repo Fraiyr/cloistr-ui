@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
+import { ownApp } from '../lib/ownApp.js';
 import { beginSignIn, getSharedSession, type SignInAttempt } from '../lib/session.js';
 import { whenSessionMayHaveChanged } from '../lib/signedOutElsewhere.js';
 import { LINK_REFUSED, signerRefused } from '../lib/bunkerAddress.js';
@@ -463,7 +464,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
     // else finishes meanwhile, and even if that sign-in is given up first.
     const claim =
       signInRef.current && claimConnection(signInRef.current, { method: 'nip46', untilApproved: true });
-    await connectViaNostrConnect(undefined, (uri, session) => {
+    await connectViaNostrConnect(ownApp(), (uri, session) => {
       approved = session.approved;
       session.approved.then(
         (signer) => claim?.approved(signer),
