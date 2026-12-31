@@ -47,7 +47,7 @@ vi.mock('./session.js', () => ({
   noteSignOut: () => {},
   watchForSignOut: () => () => true,
   isSignedOut: () => false,
-  signedOutWhose: () => null,
+  signedOutKey: () => null,
   clearSignedOut: () => {},
   isCloistrDomain: () => true,
   getActivePubkeyCookie: () => null,

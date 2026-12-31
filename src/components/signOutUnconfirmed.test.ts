@@ -66,7 +66,7 @@ let calls: Array<{ url: string; init?: RequestInit }>;
 /** The keys a sign-out names are signOutAccount.test.ts's business. */
 const path = (url: string) => url.split('?')[0];
 const count = (url: string) => calls.filter((c) => path(c.url) === url).length;
-const marker = () => /cloistr_signed_out=\w/.test(document.cookie);
+const marker = () => document.cookie.includes('cloistr_signed_out=1');
 const notice = () => document.getElementById('cloistr-signout-notice');
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const render = (node: ReactNode) => act(async () => { root.render(node); });
@@ -220,7 +220,7 @@ describe('user menu', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
     expect(count(LOGOUT), 'the signer was asked').toBe(1);
     // An app that changes page in its sign-out: the next page must find this.
-    expect(cookiesThen).toContain(`cloistr_signed_out=${PK}`);
+    expect(cookiesThen).toContain('cloistr_signed_out=1');
     expect(cookiesThen).not.toContain('cloistr_auth_pubkey');
     await advance(5_000);
     expect(onLogout).toHaveBeenCalledTimes(1);
@@ -542,7 +542,7 @@ describe('a restore still running when the user signs out', () => {
     await advance(0);
     expect(m.auth.registerKey).not.toHaveBeenCalled();
     expect(signer.disconnect, 'its connection is closed').toHaveBeenCalled();
-    expect(document.cookie).toContain(`cloistr_signed_out=${PK}`);
+    expect(document.cookie).toContain('cloistr_signed_out=1');
   });
 });
 

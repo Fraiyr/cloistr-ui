@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A sign-out on a page left open must not end the session of the next person. */
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { endSignerSession, onSignOut, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signOutUnconfirmed } from './signOut.js';
+import { endSignerSession, onSignOut, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signerSessionReplaced, signOutUnconfirmed } from './signOut.js';
 import * as session from './session.js';
 
 declare const jsdom: { reconfigure(o: { url: string }): void };
@@ -442,10 +442,67 @@ describe('an unconfirmed sign-out, seen from another app', () => {
   it("another person's later sign-out in another tab: asked for that one, not for this tab's", async () => {
     signIn(A);
     await unconfirmed(A);
-    session.markSignedOut(B);
+    session.noteSignOut();
+    session.markSignedOut();
+    session.noteSignedOutKey(B);
     vi.stubGlobal('fetch', works);
     await resumeSignOut(SIGNER);
     expect(asked[0].url.searchParams.getAll('account')).toEqual([B]);
+  });
+
+  describe('the key kept for it', () => {
+    const kept = () => /cloistr_signed_out_key=([^;]*)/.exec(document.cookie)?.[1] ?? null;
+
+    it('is written once, for a day at most, and asking again does not renew it', async () => {
+      const written: string[] = [];
+      const cookies = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')!;
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get: () => cookies.get!.call(document),
+        set: (v: string) => { written.push(v); cookies.set!.call(document, v); },
+      });
+      try {
+        signIn(A);
+        await unconfirmed(A);
+        await otherApp();
+        await otherApp();
+      } finally {
+        delete (document as { cookie?: string }).cookie;
+      }
+      const mine = written.filter((c) => c.startsWith('cloistr_signed_out_key='));
+      expect(mine).toHaveLength(1);
+      expect(Number(/max-age=(\d+)/.exec(mine[0])![1])).toBe(86_400);
+    });
+
+    it.each([
+      ['the signer confirms', async () => { vi.stubGlobal('fetch', works); await otherApp(); }],
+      ['somebody signs in to the signer', async () => signerSessionReplaced()],
+    ])('goes at once when %s', async (_what, then) => {
+      signIn(A);
+      await unconfirmed(A);
+      expect(kept()).toContain(A);
+      await then();
+      expect([kept(), signOutUnconfirmed()]).toEqual([null, false]);
+    });
+
+    it('gone after a day: nobody is asked about, and still no app restores a session', async () => {
+      signIn(A);
+      await unconfirmed(A);
+      document.cookie = 'cloistr_signed_out_key=; domain=.cloistr.xyz; path=/; max-age=0';
+      vi.stubGlobal('fetch', works);
+      await otherApp();
+      expect([asked.length, signOutUnconfirmed()]).toEqual([0, true]);
+    });
+
+    it("left behind by an older version, it is not taken for a later sign-out's", async () => {
+      signIn(A);
+      await unconfirmed(A);
+      session.noteSignOut(); // B signed out in an app before 0.59.3
+      session.markSignedOut();
+      vi.stubGlobal('fetch', works);
+      await otherApp();
+      expect([asked.length, signOutUnconfirmed()]).toEqual([0, true]);
+    });
   });
 
   it('sent there by the sign-out itself: the notice is shown if the signer still does not confirm', async () => {

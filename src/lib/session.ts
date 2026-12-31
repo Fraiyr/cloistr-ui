@@ -55,6 +55,7 @@ function getCookieKeys() {
     ACTIVE_PUBKEY: `${prefix}_auth_active_pubkey`,
     SIGNED_OUT: `${prefix}_signed_out`,
     SIGNED_OUT_AT: `${prefix}_signed_out_at`,
+    SIGNED_OUT_KEY: `${prefix}_signed_out_key`,
   };
 }
 
@@ -295,20 +296,33 @@ export function clearSharedSessionWrittenHere(): void {
  * began while the old version was live. A script-set cookie on the parent
  * domain cannot be cleared from the server, so a new name is the only reset.
  */
-export function markSignedOut(whose?: string | null): void {
+export function markSignedOut(): void {
   if (!isBrowser()) return;
   // As long as a browser allows: it must outlive the signer's session.
-  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT, whose || '1', SESSION_TTL_OPTIONS.never);
+  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT, '1', SESSION_TTL_OPTIONS.never);
+}
+
+/** On a shared computer it tells the next person who was there, so not for longer. */
+const SIGNED_OUT_KEY_MAX_AGE = SESSION_TTL_OPTIONS['1d'];
+
+/**
+ * Whose unconfirmed sign-out it is, so that another app can ask about that
+ * person's session and nobody else's. Call once, right after noteSignOut(): asking
+ * again must not make it last longer. It goes with the mark.
+ */
+export function noteSignedOutKey(pubkey: string): void {
+  if (!isBrowser()) return;
+  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT_KEY, `${pubkey}.${signedOutAt()}`, SIGNED_OUT_KEY_MAX_AGE);
 }
 
 /**
- * The key of the person whose sign-out is not confirmed, so that another app can
- * ask about that person's session and nobody else's. Null if the mark names
- * nobody: a version before 0.59.3 made it, or an app that did not say.
+ * Null if nobody is named: more than a day ago, or marked by a version before
+ * 0.59.3. The latter may leave an earlier person's key behind, so the time of the
+ * sign-out has to match.
  */
-export function signedOutWhose(): string | null {
-  const mark = getCookie(getCookieKeys().SIGNED_OUT);
-  return mark && /^[0-9a-f]{64}$/i.test(mark) ? mark : null;
+export function signedOutKey(): string | null {
+  const [pubkey, at] = (getCookie(getCookieKeys().SIGNED_OUT_KEY) ?? '').split('.');
+  return isSignedOut() && /^[0-9a-f]{64}$/i.test(pubkey) && Number(at) === signedOutAt() ? pubkey : null;
 }
 
 export function isSignedOut(): boolean {
@@ -317,6 +331,7 @@ export function isSignedOut(): boolean {
 
 export function clearSignedOut(): void {
   deleteCookie(getCookieKeys().SIGNED_OUT);
+  deleteCookie(getCookieKeys().SIGNED_OUT_KEY);
 }
 
 function signOutUnconfirmedHere(): boolean {

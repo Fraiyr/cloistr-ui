@@ -19,8 +19,9 @@ import {
   isSignedOut,
   markSignedOut,
   noteSignOut,
+  noteSignedOutKey,
   signedOutAt,
-  signedOutWhose,
+  signedOutKey,
   type SharedSession,
 } from './session.js';
 
@@ -371,8 +372,10 @@ export async function endSignerSession(
     keepNamed(named);
   } else {
     quietly(noteSignOut);
-    // By the shown key, else by the one that was signed in.
-    quietly(() => markSignedOut(keys[0] ?? shared?.pubkey));
+    quietly(markSignedOut);
+    // The shown key, else the one that was signed in.
+    const whose = keys[0] ?? shared?.pubkey;
+    if (whose) quietly(() => noteSignedOutKey(whose));
     stampedHere = signedOutAt();
   }
   const marked = !named && signOutUnconfirmed();
@@ -417,7 +420,7 @@ export function retrySignOut(signerUrl: string): Promise<boolean> {
 function unconfirmedKeys(): string[] {
   const keys = quietly(() => JSON.parse(sessionStorage.getItem(KEYS_KEY) ?? '[]') as unknown);
   const here = Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
-  const marked = quietly(signedOutWhose);
+  const marked = quietly(signedOutKey);
   // Another person's sign-out, in another tab, may have come after this tab's.
   if (here.length && (!marked || here.includes(marked))) return here;
   return marked ? [marked] : [];
@@ -429,7 +432,7 @@ function askAgain(signerUrl: string, keys: readonly string[]): Promise<Answer> {
   // Without a name it could end the session of somebody who has signed in since.
   // The mark stays: no app restores a session by itself, and a sign-in clears it.
   if (!keys.length) return Promise.resolve(false);
-  quietly(() => markSignedOut(quietly(signedOutWhose) ?? keys[0])); // some browsers drop script-set cookies after a week
+  quietly(markSignedOut); // some browsers drop script-set cookies after a week
   const asked: Asked = { at: Date.now(), ignored: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<false>((resolve) => {
