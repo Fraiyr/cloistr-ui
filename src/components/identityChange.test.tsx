@@ -24,6 +24,9 @@ let auth: ReturnType<typeof useNostrAuth>;
 let saved: Array<IdentityChange & { text: string }>;
 let onSave: () => void | Promise<void>;
 let withSaver: boolean;
+/** What each run was handed, and whether it was aborted as the run began. */
+let signals: AbortSignal[];
+let atStart: boolean[];
 let type: (text: string) => void;
 /** Each time the editor ran: the text it held, and who was signed in. */
 let seen: Array<[string, string | null]>;
@@ -35,8 +38,10 @@ const signerOf = (pubkey: string) =>
   }) as unknown as SignerInterface;
 
 function Saver({ text }: { text: string }) {
-  useBeforeIdentityChange((change) => {
+  useBeforeIdentityChange(({ signal, ...change }) => {
     saved.push({ ...change, text });
+    signals.push(signal);
+    atStart.push(signal.aborted);
     return onSave();
   });
   return null;
@@ -107,6 +112,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
   vi.spyOn(console, 'error').mockImplementation(() => {});
   saved = [];
+  signals = [];
+  atStart = [];
   seen = [];
   onSave = () => {};
   withSaver = true;
@@ -205,6 +212,37 @@ describe('the wait for the app to save', () => {
     await wait(300);
     expect(active()).toBe(A);
     await soon(() => expect(active()).toBe(B));
+  });
+
+  it('the save learns that the signer goes: at the limit, before the switch; the second run at once', async () => {
+    await open(true);
+    onSave = () => new Promise(() => {});
+    await switchInMenu();
+    await soon(() => expect(signals).toHaveLength(1));
+    let whoThen: string | null = 'not aborted';
+    signals[0].addEventListener('abort', () => (whoThen = active()));
+    await wait(300);
+    expect(signals[0].aborted).toBe(false);
+    await soon(() => expect(active()).toBe(B));
+    expect(whoThen, 'aborted while the signer is still that of A').toBe(A);
+    expect(atStart).toEqual([false, true]);
+  });
+
+  it('a save that ends in time is never told to stop', async () => {
+    await open(true);
+    await switchInMenu();
+    await soon(() => expect(active()).toBe(B));
+    expect([signals[0].aborted, atStart]).toEqual([false, [false, true]]);
+  });
+
+  it.each([true, false])('someone else signs in during the wait (remount: %s): the save under way learns it', async (remount) => {
+    await open(remount);
+    onSave = () => new Promise(() => {});
+    await switchInMenu();
+    await soon(() => expect(signals).toHaveLength(1));
+    await signIn(C);
+    await soon(() => expect(signals.length).toBeGreaterThan(1));
+    expect([signals[0].aborted, atStart[1]]).toEqual([true, true]);
   });
 
   it('signed out while it waited: B is not signed in after all', async () => {

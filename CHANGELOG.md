@@ -6,6 +6,7 @@
 - Fix: signing out on a page left open no longer signs out someone who has signed in since. When the browser is signed in with a key that is not known as this person's, only the page and its own token go, and the request names the account (`?account=<pubkey>`). A signer that knows it refuses if the session is another account's. If it says that it ended this account's, the browser was signed in with another key of the same person, and the other tabs and apps sign out too. If it does not answer, the page says so, and asks again on the next page load. **Needs a signer that knows `account`:** an older one ignores it and ends whoever's session it is.
   - An app that calls `endSignerSession` itself should pass the pubkey it shows as the second argument and the person's keys (`authState.keys`) as the third. A sign-out while another of those is active reaches every tab at once, as before.
   - If the browser stays signed in with an extension or a bunker under another key, a notice says that other apps are still signed in with another account.
+- Feature: `useBeforeIdentityChange` hands the save a `signal`, aborted once the signer may be the new person's. That is so in the second run, **and in the first once the 2 s are over**: a save that takes longer goes on after the switch. An app that encrypts or signs in its save must look at `signal.aborted` right before, and save the work as it is if it is set.
 - Fix: "Try again" on the "not confirmed" notice leaves someone who has signed in since alone.
 
 ## 0.59.0
