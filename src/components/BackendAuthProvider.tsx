@@ -25,6 +25,10 @@
  * by SharedAuthProvider (same shape).
  */
 
+import { isKeyLockedError } from '../lib/signerReauth.js';
+import { SignedOutError, withSignerRetry } from '../lib/signerRetry.js';
+import { IdentityBoundary } from './IdentityBoundary.js';
+import { StillSignedInNotice, useContinuedSignedOut } from './ContinuedSignedOut.js';
 import {
   createContext,
   useContext,
@@ -69,7 +73,7 @@ import { forgetPairing, savePairing } from '../lib/bunkerPairing.js';
 import { activeBunkerUrl } from '../lib/signerReauth.js';
 import { forgetTokenAge, noteTokenRenewed, noteTokenSaved, tokenSavedAt } from '../lib/tokenAge.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
-import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked } from '../lib/signOut.js';
+import { endSignerSession, signedInWithoutSignerSession, signerAlreadyAsked, someoneElseSignedIn } from '../lib/signOut.js';
 import {
   fetchWithTimeout,
   isExpired,
@@ -181,6 +185,15 @@ export interface BackendAuthProviderProps {
   children: ReactNode;
   /** Backend auth configuration */
   config?: BackendAuthConfig;
+  /**
+   * Start the app's content anew when one person replaces another (an account
+   * switch, or a sign-in as someone else), so nothing of the first person stays
+   * on the page. Default false. Save unfinished work with
+   * `useBeforeIdentityChange` first: this throws the page's state away. Caches
+   * and stores outside React, and anything above this provider, are the app's
+   * to clear (`useIdentityChange`).
+   */
+  remountOnIdentityChange?: boolean;
 }
 
 // ============================================
@@ -198,9 +211,10 @@ interface InnerProviderProps {
   resolveSignerRef: React.MutableRefObject<
     ((identity: KeyIdentity) => Promise<SignerInterface>) | undefined
   >;
+  remountOnIdentityChange?: boolean;
 }
 
-function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderProps) {
+function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentityChange = false }: InnerProviderProps) {
 
   // State
   const [user, setUser] = useState<BackendUser | null>(null);
@@ -212,6 +226,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // trigger. Restore never touches window.nostr; see authRestorePolicy.ts.
   const [offerExtension, setOfferExtension] = useState(false);
   const [restoreSettled, setRestoreSettled] = useState(false);
+  // The signer could not say whether this person is signed in. That is not
+  // signed out: say so, and offer to try again, until they choose to go on.
+  const [couldNotCheck, setCouldNotCheck] = useState(false);
   const signerHint = useSignerSessionHint(
     config.signerUrl,
     isCloistrDomain() && !hasSharedSession() && !isSignedOut(),
@@ -267,12 +284,15 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   //
   // `account`: after a reload the app may show someone by its own token alone.
   const signOutHereRef = useRef<() => void>(() => {});
-  useConnectionGuard({
+  const { letGoHere } = useConnectionGuard({
     ownsSharedSession: false,
     signerUrl: config.signerUrl,
     account: token ? user?.pubkey : null,
     onSignedOutElsewhere: () => signOutHereRef.current(),
   });
+
+  const signedOutChoice = useContinuedSignedOut();
+  const { chosen: goesOnSignedOut, choose: goOnSignedOut, chooseOnUse, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   // ==========================================
   // Utilities
@@ -304,6 +324,9 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     setAuthError(null);
   }, [stopTimer]);
 
+  /** The signed-in person's keys, as far as this page knows them. */
+  const ownKeys = useCallback(() => (authStateRef.current?.keys ?? []).map((k) => k.pubkey), []);
+
   /** Forget this app's token. The shared Cloistr session is left alone. */
   const dropToken = useCallback(() => {
     clearPage();
@@ -316,13 +339,16 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   /**
    * Sign out, including the session shared with every other Cloistr app. Only
    * for the user's own sign-out or the server refusing the session: never for
-   * a failure that says nothing about it.
+   * a failure that says nothing about it. If somebody else has signed in since,
+   * the shared session is theirs and stays.
    */
   const clearAuth = useCallback(() => {
+    const theirs = someoneElseSignedIn(userRef.current?.pubkey, ownKeys());
     dropToken();
+    if (theirs) return;
     clearSharedSession();
     forgetPairing();
-  }, [dropToken]);
+  }, [dropToken, ownKeys]);
 
   /** The user signed out: nothing already in flight may sign them back in. */
   const blockSignIn = useCallback(() => {
@@ -532,9 +558,12 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       retryLater();
       return false;
     }
+    // They went on signed out while this was being asked. The token stays, for
+    // the reload the page offers.
+    if (hold({ pubkey: storedUser.pubkey })) return false;
     showSession(storedToken, storedExpiry, storedUser);
     return true;
-  }, [config.apiBase, config.tokenInfoEndpoint, clearAuth, dropToken, expireToken, followStorage, refreshToken, retryLater, showSession]);
+  }, [config.apiBase, config.tokenInfoEndpoint, clearAuth, dropToken, expireToken, followStorage, refreshToken, retryLater, showSession, hold]);
 
   validateRef.current = validateToken;
   resumeRef.current = () => {
@@ -578,11 +607,17 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       }
       const { challenge, nonce } = await challengeResponse.json();
 
+      // A sign-in names the address it is for: the one the browser posts it to.
+      const verifyUrl = `${config.apiBase}${config.verifyEndpoint}`;
+      const verifyAddress = new URL(verifyUrl, document.baseURI).href;
+
       // Create auth event (NIP-98 style)
       const unsignedEvent: UnsignedEvent = {
         kind: 27235,
         created_at: Math.floor(Date.now() / 1000),
         tags: [
+          ['u', verifyAddress],
+          ['method', 'POST'],
           ['challenge', challenge],
           ['nonce', nonce],
         ],
@@ -599,7 +634,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       }
 
       // Send to backend for verification
-      const verifyResponse = await fetch(`${config.apiBase}${config.verifyEndpoint}`, {
+      const verifyResponse = await fetch(verifyUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ signedEvent }),
@@ -615,6 +650,11 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
       const authResult = await verifyResponse.json();
 
       stopIfOvertaken(authResult.user.pubkey);
+      // They have begun to use the page signed out (ContinuedSignedOut.tsx).
+      if (!('signIn' in origin) && hold({ pubkey: authResult.user.pubkey })) {
+        letGoHere();
+        throw new Error('Went on signed out before sign-in finished');
+      }
 
       // Store auth data
       noteTokenSaved(authResult.access_token);
@@ -633,7 +673,7 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         origin,
       );
     },
-    [config.apiBase, config.challengeEndpoint, config.verifyEndpoint, showSession]
+    [config.apiBase, config.challengeEndpoint, config.verifyEndpoint, showSession, hold, letGoHere]
   );
 
   const loginWithExtension = useCallback(async () => {
@@ -713,12 +753,17 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
    * worse than one whose remote half is best-effort.
    */
   const logout = useCallback(() => {
+    const account = userRef.current?.pubkey;
+    const keys = ownKeys();
+    const theirs = someoneElseSignedIn(account, keys);
     blockSignIn();
     // Reports to the user if the signer does not confirm. Skipped when the user
     // menu has just done it.
-    if (config.signerUrl && !signerAlreadyAsked()) void endSignerSession(config.signerUrl);
-    clearAuth();
-  }, [blockSignIn, clearAuth, config.signerUrl]);
+    if (config.signerUrl && !signerAlreadyAsked()) void endSignerSession(config.signerUrl, account, keys);
+    // Another tab of this app may hold the new person's token in the same storage.
+    if (theirs) signOutHereRef.current();
+    else clearAuth();
+  }, [blockSignIn, clearAuth, config.signerUrl, ownKeys]);
 
   const isAuthenticated = useCallback(() => {
     return !!token && !!user && !isExpired(tokenExpiry);
@@ -908,6 +953,13 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // effect below picks up the minted signer and drives the backend JWT exchange.
   // Runs for EVERY session method — see the note in the gate below.
   const bootstrapAttempted = useRef(false);
+  // Its own, not the effect's below: that runs again when bootstrapKeys changes
+  // during the restore, and took the limit away with it.
+  const safetyCapRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(safetyCapRef.current), []);
+  useEffect(() => {
+    if (restoreSettled) clearTimeout(safetyCapRef.current);
+  }, [restoreSettled]);
   useEffect(() => {
     const session = getSharedSession();
 
@@ -946,24 +998,37 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
     // Safety cap: bound restoreSettled so the gate cannot hold forever if the
     // bootstrap or backend exchange hangs. Same 30s window as
     // SharedAuthProvider's SSO_SAFETY_CAP_MS. Cleared on any normal resolution.
-    const safetyCap = setTimeout(() => {
+    safetyCapRef.current = setTimeout(() => {
       setRestoreSettled(true);
       setIsResolving(false);
+      if (tokenRef.current || goesOnSignedOut()) return;
+      if (hasSharedSession()) setCouldNotCheck(true);
+      else chooseOnUse(); // the app is shown, signed out
     }, 30_000);
 
-    bootstrapKeys().then((ok) => {
-      if (!ok) { clearTimeout(safetyCap); setRestoreSettled(true); setIsResolving(false); }
+    // As SharedAuthProvider does: one failure is nearly always a passing one.
+    withSignerRetry(() => bootstrapKeys(hold), { attempts: 3, baseDelayMs: 600, maxDelayMs: 2500 }).then((ok) => {
+      if (!ok) { clearTimeout(safetyCapRef.current); setRestoreSettled(true); setIsResolving(false); }
       // If ok, the ssoSigner effect fires once the signer is registered and
       // releases isResolving after the backend exchange. safetyCap bounds
       // the whole flow (bootstrap + backend JWT exchange).
-    }).catch(() => {
-      clearTimeout(safetyCap);
+    }).catch((error: unknown) => {
+      clearTimeout(safetyCapRef.current);
+      // A locked key needs their password, so the app's sign-in is right there.
+      // Nor over the page of someone who went on signed out.
+      if (
+        !(error instanceof SignedOutError) &&
+        !isKeyLockedError(error) &&
+        hasSharedSession() &&
+        !goesOnSignedOut()
+      ) {
+        setCouldNotCheck(true);
+      }
       setRestoreSettled(true);
       setIsResolving(false);
     });
 
-    return () => clearTimeout(safetyCap);
-  }, [bootstrapKeys, setIsResolving]);
+  }, [bootstrapKeys, setIsResolving, hold, goesOnSignedOut, chooseOnUse]);
 
   // Once bootstrap (or any other path) yields a live signer, exchange it for
   // the backend JWT.
@@ -999,7 +1064,25 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
   // skipped because initAuth already validated a stored token.
   useEffect(() => {
     if (token) setRestoreSettled(true);
-  }, [token]);
+    if (token) endSignedOutChoice();
+  }, [token, endSignedOutChoice]);
+
+  // The person would rather not wait. The session stays, but whatever is still
+  // on its way does not take the page over (ContinuedSignedOut.tsx).
+  const stopWaiting = useCallback(() => {
+    goOnSignedOut();
+    setCouldNotCheck(false);
+    const known = authStateRef.current;
+    if (known?.isConnected && known.pubkey) {
+      // The signer has answered; this app's own server has not. Drop that sign-in.
+      hold({ pubkey: known.pubkey });
+      signOutCountRef.current += 1;
+      exchangedSignerRef.current = ssoSignerRef.current;
+      letGoHere();
+    }
+    setRestoreSettled(true);
+    setIsResolving(false);
+  }, [goOnSignedOut, hold, letGoHere, setIsResolving]);
 
   // ==========================================
   // SharedSessionContext value (mirrors SharedAuthProvider)
@@ -1088,9 +1171,24 @@ function BackendAuthInner({ children, config, resolveSignerRef }: InnerProviderP
         {restoreView === 'pending' ? (
           <AuthPendingView />
         ) : restoreView === 'gate' ? (
-          <AuthRestoreGate />
+          <AuthRestoreGate onContinue={stopWaiting} />
+        ) : couldNotCheck && !user && hasSharedSession() ? (
+          <AuthRestoreGate
+            error="We could not finish signing you in. You have not been signed out."
+            onContinue={stopWaiting}
+          />
         ) : (
-          children
+          // By the app's own login: what the page shows belongs to its token.
+          <IdentityBoundary person={user?.pubkey ?? null} remount={remountOnIdentityChange}>
+            {children}
+          </IdentityBoundary>
+        )}
+        {signedOutChoice.held && !user && (
+          <StillSignedInNotice
+            account={signedOutChoice.held}
+            signerUrl={config.signerUrl}
+            onDismiss={signedOutChoice.dismiss}
+          />
         )}
       </BackendAuthContext.Provider>
     </SharedSessionContext.Provider>
@@ -1143,7 +1241,7 @@ const DEFAULT_CONFIG: Omit<Required<BackendAuthConfig>, 'signerUrl'> = {
  * }
  * ```
  */
-export function BackendAuthProvider({ children, config }: BackendAuthProviderProps) {
+export function BackendAuthProvider({ children, config, remountOnIdentityChange }: BackendAuthProviderProps) {
   const mergedConfig: Required<BackendAuthConfig> = {
     ...DEFAULT_CONFIG,
     ...config,
@@ -1172,6 +1270,7 @@ export function BackendAuthProvider({ children, config }: BackendAuthProviderPro
       <BackendAuthInner
         config={mergedConfig}
         resolveSignerRef={resolveSignerRef}
+        remountOnIdentityChange={remountOnIdentityChange}
       >
         {children}
       </BackendAuthInner>

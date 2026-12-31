@@ -1,3 +1,4 @@
+import { switchAfterSaving } from '../lib/beforeIdentityChange.js';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useNostrAuth } from '../auth/index.js';
@@ -75,6 +76,9 @@ export function UserMenu({
 }: UserMenuProps) {
   const signerUrl = signerUrlProp || getSignerUrl();
   const { authState, disconnect, setActiveKey } = useNostrAuth();
+  // For a switch that waits while the app saves: how things are afterwards.
+  const switchRef = useRef({ setActiveKey, active: null as string | null });
+  switchRef.current = { setActiveKey, active: authState.isConnected ? authState.activePubkey : null };
   const sharedSession = useSharedSessionMaybe();
   const pin = sharedSession?.pin ?? null;
   const [isOpen, setIsOpen] = useState(false);
@@ -161,9 +165,10 @@ export function UserMenu({
     setIsOpen(false);
 
     // Before it first waits, this marks the sign-out, clears the shared session
-    // and sends the request, which outlives the page. So a reload from here on
-    // stays signed out, and the user is told if the signer does not confirm.
-    const asked = endSignerSession(signerUrl);
+    // (unless it is somebody else's by now) and sends the request, which
+    // outlives the page. So a reload from here on stays signed out, and the
+    // user is told if the signer does not confirm.
+    const asked = endSignerSession(signerUrl, effectivePubkey, authState.keys.map((k) => k.pubkey));
     try {
       runLocalSignOut(onLogout ?? disconnect);
     } catch (error) {
@@ -179,8 +184,17 @@ export function UserMenu({
   };
 
   const handleSwitchKey = (targetPubkey: string) => {
-    if (targetPubkey === authState.activePubkey || authState.isSwitching) return;
-    void setActiveKey(targetPubkey);
+    const from = authState.activePubkey;
+    if (targetPubkey === from || authState.isSwitching) return;
+    if (!from) {
+      void setActiveKey(targetPubkey);
+      return;
+    }
+    void switchAfterSaving(
+      { from, to: targetPubkey },
+      () => switchRef.current.setActiveKey(targetPubkey),
+      () => switchRef.current.active === from,
+    );
   };
 
   if (!effectivePubkey) {

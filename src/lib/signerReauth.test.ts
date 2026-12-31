@@ -117,6 +117,35 @@ describe('signed-out pages never request /api/v1/keys (0.50.6)', () => {
     await expect(fetchSignerKeysIfSignedIn('https://s', keysErr)).rejects.toMatchObject({ code: 'CONNECTION_FAILED' });
   });
 
+  it('fetchSignerKeysIfSignedIn: expectSignedIn asks for both at once', async () => {
+    let answerSession!: (r: Response) => void;
+    const f = signerAt({
+      '/api/v1/session': () => new Promise<Response>((r) => { answerSession = r; }) as unknown as Response,
+      '/api/v1/keys': () => new Response('[{"id":"a"}]'),
+    });
+    const got = fetchSignerKeysIfSignedIn('https://s', f, { expectSignedIn: true });
+    await Promise.resolve();
+    expect(asked(f)).toEqual(['https://s/api/v1/session', 'https://s/api/v1/keys']);
+    answerSession(sessionSays(true)());
+    expect(await got).toEqual([{ id: 'a' }]);
+    expect(asked(f)).toHaveLength(2);
+  });
+
+  it('fetchSignerKeysIfSignedIn: expectSignedIn, but the session has the last word', async () => {
+    const keys = () => new Response('[{"id":"a"}]');
+    const out = signerAt({ '/api/v1/session': sessionSays(false), '/api/v1/keys': keys });
+    expect(await fetchSignerKeysIfSignedIn('https://s', out, { expectSignedIn: true })).toBeNull();
+    const down = signerAt({ '/api/v1/session': () => new Response('', { status: 503 }), '/api/v1/keys': keys });
+    await expect(fetchSignerKeysIfSignedIn('https://s', down, { expectSignedIn: true }))
+      .rejects.toMatchObject({ code: 'CONNECTION_FAILED' });
+    // The keys request failing on its own must not surface as unhandled.
+    const f = vi.fn(async (url: string) => {
+      if (url.endsWith('/keys')) throw new TypeError('fetch failed');
+      return sessionSays(false)();
+    });
+    expect(await fetchSignerKeysIfSignedIn('https://s', f, { expectSignedIn: true })).toBeNull();
+  });
+
   it('probeSignerApi answers from the session API alone when it can', async () => {
     const inF = signerAt({ '/api/v1/session': sessionSays(true) });
     expect(await probeSignerApi('https://s', inF)).toBe('healthy');
@@ -446,6 +475,44 @@ describe('a replaced session (signer: one live grant per key) recovers silently'
 
   it('a policy refusal that merely mentions authorization is still passed through', () => {
     expect(decideAfterSignerFailure(signerError('REMOTE_ERROR', 'kind 4 not authorized by policy'), 'healthy')).toBe('passthrough');
+  });
+});
+
+describe('the sign-in that made the session has ended', () => {
+  const ended = () => signerError('SIGN_EVENT_FAILED', 'Failed to sign event: this sign-in has ended, sign in again');
+  const silent = () => signerError('SIGN_EVENT_FAILED', 'Failed to sign event: Request timed out after 30000ms (relays: wss://r)');
+  /** The real probe, against a signer where this browser is signed in or not. */
+  const setUp = (failure: () => Error, signedIn: boolean) => {
+    const now = { signedIn };
+    const fresh = fakeSigner();
+    const inner = fakeSigner({ signEvent: vi.fn(async () => { throw failure(); }) });
+    const requestReauth = vi.fn(async () => { now.signedIn = true; });
+    const s = wrapSignerWithReauth(inner, {
+      probe: () => probeSignerApi('https://s', signerAt({ '/api/v1/session': () => sessionSays(now.signedIn)() })),
+      remint: vi.fn(async () => {
+        if (!now.signedIn) throw new Error('nostrconnect/session failed: 401');
+        return fresh;
+      }),
+      requestReauth,
+    });
+    return { s, fresh, requestReauth };
+  };
+
+  it.each([['the signer says so', ended], ['the signer is silent, its key locked', silent]])(
+    '%s: asks the person to sign in, then completes the call',
+    async (_what, failure) => {
+      const { s, fresh, requestReauth } = setUp(failure, false);
+      await s.signEvent(ev);
+      expect(requestReauth).toHaveBeenCalledOnce();
+      expect(fresh.signEvent).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('signed in again meanwhile, in another app: a fresh session, with no prompt', async () => {
+    const { s, fresh, requestReauth } = setUp(ended, true);
+    await s.signEvent(ev);
+    expect(requestReauth).not.toHaveBeenCalled();
+    expect(fresh.signEvent).toHaveBeenCalledOnce();
   });
 });
 

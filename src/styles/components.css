@@ -527,6 +527,12 @@
 }
 
 /* Error message */
+.cloistr-login-finishing {
+  margin: 0 0 var(--cloistr-space-md);
+  color: var(--cloistr-text-secondary);
+  font-size: 0.875rem;
+}
+
 .cloistr-error {
   padding: var(--cloistr-space-sm) var(--cloistr-space-md);
   background: rgba(239, 68, 68, 0.1);

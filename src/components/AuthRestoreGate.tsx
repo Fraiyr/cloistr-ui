@@ -1,4 +1,8 @@
+import { useEffect, useState } from 'react';
 import { Spinner } from './Spinner.js';
+
+/** After this long the gate says so, and offers a way out. */
+export const GATE_SLOW_AFTER_MS = 10_000;
 
 /**
  * AuthRestoreGate
@@ -31,9 +35,17 @@ export interface AuthRestoreGateProps {
    * the "fails silently" complaint this addresses.
    */
   error?: string | null;
+  /** Show the app without waiting any longer. Must not end the session. */
+  onContinue?: () => void;
 }
 
-export function AuthRestoreGate({ error }: AuthRestoreGateProps) {
+export function AuthRestoreGate({ error, onContinue }: AuthRestoreGateProps) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), GATE_SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
   return (
     <div
       aria-busy={!error}
@@ -59,7 +71,11 @@ export function AuthRestoreGate({ error }: AuthRestoreGateProps) {
           margin: 0,
         }}
       >
-        {error ? 'Could not sign you in automatically' : 'Signing you in securely…'}
+        {error
+          ? 'Could not sign you in automatically'
+          : slow
+            ? 'This takes longer than usual.'
+            : 'Signing you in securely…'}
       </p>
       {/* The reassuring line is the SPECIFIC one, not the adjective.
           "Securely" on its own is filler — every product says it, so it
@@ -81,6 +97,20 @@ export function AuthRestoreGate({ error }: AuthRestoreGateProps) {
       >
         {error ?? 'Your private key stays in your signer — it is never sent to Cloistr.'}
       </p>
+      {(slow || error) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.5rem' }}>
+          {/* A reload: nothing of the app is on the page yet, and it starts every
+              step afresh, the connections included. */}
+          <button type="button" className="cloistr-btn cloistr-btn-primary" onClick={() => window.location.reload()}>
+            Try again
+          </button>
+          {onContinue && (
+            <button type="button" className="cloistr-btn cloistr-btn-secondary" onClick={onContinue}>
+              Continue signed out
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

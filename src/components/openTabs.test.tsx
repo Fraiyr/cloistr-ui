@@ -15,6 +15,7 @@ vi.mock('nostr-tools/pure', async (orig) => ({ ...(await orig<object>()), verify
 import { useNostrAuth } from '../auth/index.js';
 import { SharedAuthProvider } from './SharedAuthProvider.js';
 import { BackendAuthProvider, useBackendAuth } from './BackendAuthProvider.js';
+import { UserMenu } from './UserMenu.js';
 import * as session from '../lib/session.js';
 import { claimConnection } from '../lib/connectionOrigin.js';
 import { onSignedOutElsewhere } from '../lib/signedOutElsewhere.js';
@@ -54,6 +55,15 @@ const soon = <T,>(check: () => T, timeout = 1500) => vi.waitFor(check, { timeout
 const signedInAs = () => (page.authState.isConnected ? page.authState.pubkey : null);
 const Page = () => ((page = useNostrAuth()), h('p', null, page.authState.isConnected ? 'private data' : 'signed out'));
 const Backend = () => ((page = useNostrAuth()), (auth = useBackendAuth()), h('p', null, auth.isAuthenticated() ? 'private data' : 'signed out'));
+const Menu = () => h(UserMenu, { signerUrl: SIGNER });
+const MailMenu = () => {
+  const { user, logout } = useBackendAuth();
+  return h(UserMenu, { signerUrl: SIGNER, pubkey: user?.pubkey, onLogout: logout });
+};
+async function menuSignOut() {
+  (await soon(() => here.querySelector<HTMLElement>('.cloistr-user-menu button') ?? expect.fail('no menu'))).click();
+  (await soon(() => [...here.querySelectorAll<HTMLElement>('button')].find((b) => /^Sign out$/i.test(b.textContent!.trim())) ?? expect.fail('no Sign out'))).click();
+}
 const shows = () => here.body.textContent;
 function render(node: ReactNode) {
   root = createRoot(here.body.appendChild(here.createElement('div')));
@@ -101,7 +111,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const logouts = () => fetched.filter((u) => u.endsWith('/session/logout')).length;
+const logouts = () => fetched.filter((u) => u.includes('/session/logout')).length;
 
 describe('an open page, SharedAuthProvider', () => {
   beforeEach(async () => {
@@ -407,5 +417,103 @@ describe('letting go for someone else must not leave the first person behind (fr
     look();
     await soon(() => expect(shows()).toBe('signed out'));
     expect(localStorage.getItem('access_token')).toBeNull();
+  });
+});
+
+// From cloistr-audit's review of !115: Y's page is still open, X has signed in since.
+describe('signing out on a page left open does not sign the next person out', () => {
+  const app = () => h(BackendAuthProvider, { config: { signerUrl: SIGNER }, children: h(Backend) });
+  /** X signs in on the other host and leaves that app open. */
+  async function xSignsInElsewhere() {
+    let stillSignedIn!: () => boolean;
+    await elsewhere(({ session: s }) => {
+      s.saveSharedSession({ method: 'nip46', pubkey: X }, { signIn: s.beginSignIn() });
+      stillSignedIn = s.watchForSignOut();
+    });
+    return () => stillSignedIn() && session.getSharedSession()?.pubkey === X && !session.isSignedOut();
+  }
+  const answers409 = () => {
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) =>
+      String(u).includes('/session/logout')
+        ? (fetched.push(String(u)), new Response(JSON.stringify({ code: 'account_mismatch' }), { status: 409 }))
+        : base(u, i));
+  };
+  beforeEach(answers409);
+
+  it.each(['the app', 'the user menu'])('BackendAuthProvider, from %s', async (from) => {
+    render(h(BackendAuthProvider, {
+      config: { signerUrl: SIGNER },
+      children: [h(Backend, { key: 'p' }), h(MailMenu, { key: 'm' })],
+    }));
+    await soon(() => expect(auth).toBeTruthy());
+    await auth.loginWithExtension();
+    await soon(() => expect(shows()).toContain('private data'));
+    const xIsSignedIn = await xSignsInElsewhere();
+    if (from === 'the app') auth.logout();
+    else await menuSignOut();
+    await soon(() => expect(shows()).toContain('signed out'));
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(fetched.filter((u) => u.includes('/session/logout'))).toEqual([expect.stringContaining(`account=${Y}`)]);
+    expect(xIsSignedIn()).toBe(true);
+  });
+
+  it('BackendAuthProvider: the token X got in a second tab of the same app stays', async () => {
+    render(app());
+    await soon(() => expect(auth).toBeTruthy());
+    await auth.loginWithExtension();
+    await soon(() => expect(shows()).toBe('private data'));
+    const xIsSignedIn = await xSignsInElsewhere();
+    localStorage.setItem('access_token', 'TOKEN-OF-X');
+    localStorage.setItem('user_pubkey', X);
+    localStorage.setItem('cloistr:bunker:pairing', 'of X');
+    auth.logout();
+    await soon(() => expect(shows()).toBe('signed out'));
+    expect([localStorage.getItem('access_token'), localStorage.getItem('cloistr:bunker:pairing')]).toEqual(['TOKEN-OF-X', 'of X']);
+    expect(xIsSignedIn()).toBe(true);
+  });
+
+  it('SharedAuthProvider, from the user menu', async () => {
+    render(h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: [h(Page, { key: 'p' }), h(Menu, { key: 'm' })] }));
+    await soon(() => expect(page).toBeTruthy());
+    const attempt = session.beginSignIn();
+    claimConnection(attempt, { method: 'nip07' });
+    await page.connectNip07();
+    attempt.done();
+    await soon(() => expect(session.getSharedSession()?.pubkey).toBe(Y));
+    const xIsSignedIn = await xSignsInElsewhere();
+    await menuSignOut();
+    await soon(() => expect(signedInAs()).toBeNull());
+    expect(xIsSignedIn()).toBe(true);
+  });
+});
+
+describe('a sign-in names the address it is posted to', () => {
+  afterEach(() => jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' }));
+  it.each([
+    ['the default', 'https://tasks.cloistr.xyz/some/page?x=1#y', {}, 'https://tasks.cloistr.xyz/api/auth/verify'],
+    ['behind a path', 'https://tasks.cloistr.xyz/', { apiBase: '/api/v1' }, 'https://tasks.cloistr.xyz/api/v1/auth/verify'],
+    ['staging', 'https://tasks.staging.cloistr.xyz/', {}, 'https://tasks.staging.cloistr.xyz/api/auth/verify'],
+    ['another port', 'http://localhost:5173/', {}, 'http://localhost:5173/api/auth/verify'],
+    ['a server on another host', 'https://tasks.cloistr.xyz/', { apiBase: 'https://API.example.org:443/v1' }, 'https://api.example.org/v1/auth/verify'],
+    ['a closing slash', 'https://tasks.cloistr.xyz/', { verifyEndpoint: '/auth/verify/' }, 'https://tasks.cloistr.xyz/api/auth/verify/'],
+  ])('%s', async (_what, at, config, address) => {
+    jsdom.reconfigure({ url: at });
+    render(h(BackendAuthProvider, { config: { signerUrl: SIGNER, ...config }, children: h(Backend) }));
+    await soon(() => expect(auth).toBeTruthy());
+    const posts: Array<{ url: string; tags: string[][] }> = [];
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
+      if (i?.method !== 'POST' || !String(u).includes('/auth/verify')) return base(u, i);
+      // Resolved by the browser's own rule for a request, not by our code.
+      const a = here.createElement('a');
+      a.href = String(u);
+      posts.push({ url: a.href, tags: JSON.parse(String(i.body)).signedEvent.tags });
+      return base('/auth/verify', i);
+    });
+    await auth.loginWithExtension();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe(address);
+    expect(posts[0].tags).toEqual([['u', address], ['method', 'POST'], ['challenge', 'c'], ['nonce', 'n']]);
   });
 });

@@ -41,6 +41,8 @@ import {
   getSharedSession,
   signInSavedSince,
 } from './session.js';
+import { isSwitchWaiting, switchAfterSaving } from './beforeIdentityChange.js';
+import { ownApp } from './ownApp.js';
 import { bindConnection } from './connectionOrigin.js';
 import { forgetPairing, readPairing } from './bunkerPairing.js';
 import { signerRefused } from './bunkerAddress.js';
@@ -81,7 +83,7 @@ export interface KeySwitcherBootstrap {
    * Returns true on success, false if keys list is empty or minting fails.
    * Only runs on cloistr.xyz origins (parent-domain cookie required).
    */
-  bootstrapKeys: () => Promise<boolean>;
+  bootstrapKeys: (hold?: (account: { pubkey: string; name?: string }) => boolean) => Promise<boolean>;
   /** True while the on-load SSO restore is in flight */
   isResolving: boolean;
   /** Release the gate explicitly (callers set false on success or final failure) */
@@ -283,13 +285,13 @@ export function useKeySwitcherBootstrap(
         // or a newer sign-in, and must be checked BEFORE the app is connected
         // through it. Its failure must not clear a newer sign-in's signer.
         const start = detached
-          ? async (_params: undefined, cb: typeof onUri) => {
-              const session = startNostrConnect();
+          ? async (params: ReturnType<typeof ownApp>, cb: typeof onUri) => {
+              const session = startNostrConnect(params);
               await cb(session.uri, session);
               await session.approved;
             }
           : connectViaNostrConnect;
-        connectDone = start(undefined, onUri).catch((err) => {
+        connectDone = start(ownApp(), onUri).catch((err) => {
           if (!ncSessionRef) reject(err);
         });
       });
@@ -362,7 +364,10 @@ export function useKeySwitcherBootstrap(
 
   // --- bootstrapKeys ---
 
-  const bootstrapKeys = useCallback(async (): Promise<boolean> => {
+  // `hold`: asked before the page is connected; true leaves it as it is.
+  const bootstrapKeys = useCallback(async (
+    hold?: (account: { pubkey: string; name?: string }) => boolean,
+  ): Promise<boolean> => {
     // bootstrapKeys drives the signer's nostrconnect/session mint path.
     // It MUST NOT run for NIP-07 sessions: the extension holds the key
     // non-custodially and there is no signer-session cookie to authenticate
@@ -390,6 +395,9 @@ export function useKeySwitcherBootstrap(
           void Promise.resolve(signer.disconnect?.()).catch(() => {});
           return false;
         }
+        // Not disconnected: that tells the signer to forget this app, and the
+        // reload the person is offered needs it.
+        if (hold?.({ pubkey })) return false;
         bindConnection(signer, { restore });
         registerKey({ pubkey, method: 'nip46', bunkerUrl: address }, signer, { activate: true });
         return true;
@@ -412,8 +420,11 @@ export function useKeySwitcherBootstrap(
     // be alive, and restoring it would sign them straight back in.
     if (isSignedOut()) return false;
 
-    // Session first: a signed-out page must never request /api/v1/keys (401).
-    const listed = await fetchSignerKeysIfSignedIn(signerUrl);
+    // A signed-out page must never request /api/v1/keys (401), so the keys are
+    // asked for beside the session only when the shared cookie names someone.
+    const listed = await fetchSignerKeysIfSignedIn(signerUrl, undefined, {
+      expectSignedIn: getSharedSession() !== null,
+    });
     if (listed === null) return false;
     const signerKeys = listed as SignerKey[];
 
@@ -455,7 +466,7 @@ export function useKeySwitcherBootstrap(
 
     try {
       const signer = await mintSignerForKey(keyId, activeIdentity.pubkey, true);
-      if (superseded()) {
+      if (superseded() || hold?.(activeIdentity)) {
         void Promise.resolve(signer.disconnect?.()).catch(() => {});
         return false;
       }
@@ -483,6 +494,12 @@ export function useKeySwitcherBootstrap(
 
   // --- cross-tab propagation ---
 
+  // For a switch that waits while the app saves: how things are afterwards.
+  const setActiveKeyRef = useRef(setActiveKey);
+  setActiveKeyRef.current = setActiveKey;
+  const activeRef = useRef<string | null>(null);
+  activeRef.current = authState.isConnected ? authState.activePubkey : null;
+
   useEffect(() => {
     const checkCookieSwitch = () => {
       if (getPinnedPubkey()) return;
@@ -491,7 +508,8 @@ export function useKeySwitcherBootstrap(
         cookiePubkey &&
         authState.activePubkey &&
         cookiePubkey !== authState.activePubkey &&
-        !authState.isSwitching
+        !authState.isSwitching &&
+        !isSwitchWaiting()
       ) {
         // NEVER auto-switch INTO a NIP-07 key.
         //
@@ -513,7 +531,13 @@ export function useKeySwitcherBootstrap(
         const target = authState.keys?.find(k => k.pubkey === cookiePubkey);
         if (target?.method === 'nip07' && authState.method !== 'nip07') return;
 
-        void setActiveKey(cookiePubkey);
+        const from = authState.activePubkey;
+        void switchAfterSaving(
+          { from, to: cookiePubkey },
+          () => setActiveKeyRef.current(cookiePubkey),
+          () =>
+            activeRef.current === from && getActivePubkeyCookie() === cookiePubkey && !getPinnedPubkey(),
+        );
       }
     };
 

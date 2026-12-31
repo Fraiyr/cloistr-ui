@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { listStaySignedIn, revokeAllStaySignedIn } from '../lib/staySignedIn.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { loadStaySignedIn, revokeAllStaySignedIn } from '../lib/staySignedIn.js';
 import type { StaySignedInRow } from '../lib/staySignedIn.js';
 import { getSignerUrl } from '../lib/runtimeConfig.js';
 
@@ -37,10 +37,15 @@ export function StaySignedInManager({ signerUrl: signerUrlProp }: StaySignedInMa
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  /** Whose list is on the page. Ending them must not end someone else's. */
+  const accountRef = useRef<string | null>(null);
+
   const load = useCallback(async () => {
     setError(null);
     try {
-      setRows(await listStaySignedIn(signerUrl));
+      const { rows, account } = await loadStaySignedIn(signerUrl);
+      accountRef.current = account;
+      setRows(rows);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -54,7 +59,7 @@ export function StaySignedInManager({ signerUrl: signerUrlProp }: StaySignedInMa
     setBusy(true);
     setError(null);
     try {
-      const n = await revokeAllStaySignedIn(signerUrl);
+      const n = await revokeAllStaySignedIn(signerUrl, undefined, accountRef.current);
       setNotice(n === 1 ? 'Ended 1 sign-in.' : `Ended ${n} sign-ins.`);
       setConfirming(false);
       await load();

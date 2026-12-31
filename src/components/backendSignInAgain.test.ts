@@ -56,7 +56,7 @@ beforeEach(() => {
       const { pubkey } = JSON.parse(init!.body as string).signedEvent;
       return json({ access_token: `token-${pubkey}`, expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { pubkey } });
     }
-    if (url.endsWith('/session/logout')) return json({}, logoutStatus);
+    if (url.includes('/session/logout')) return json({}, logoutStatus);
     return json({}, 404);
   });
   container = document.createElement('div');

@@ -26,7 +26,7 @@ describe('re-mint is detached from the auth context', () => {
   it('detached mode opens the session itself, not through connectViaNostrConnect', () => {
     const block = code.slice(code.indexOf('const start = detached'));
     const detachedArm = block.slice(0, block.indexOf(': connectViaNostrConnect'));
-    expect(detachedArm).toContain('startNostrConnect()');
+    expect(detachedArm).toContain('startNostrConnect(');
     expect(detachedArm).not.toContain('connectViaNostrConnect');
   });
 

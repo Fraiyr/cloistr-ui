@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.59.2
+
+- Fix: our apps give the signer their name and address when they connect. They were "Unnamed app" in the person's list of connected apps. An app that connects by itself can do the same with `appName` and `appUrl`.
+- Fix: when the signer answers "this sign-in has ended, sign in again", the page asks the person to sign in and then finishes what they were doing, or goes on without asking if they have signed in again meanwhile. It showed the error.
+- Performance: signing in on a page load is one round trip to the signer shorter: its session and its key list are asked for at the same time when the shared session names someone. A signed-out browser still asks only for the session.
+
+## 0.59.1
+
+- Fix: `BackendAuthProvider` (Mail) tries the signer three times on a page load, as `SharedAuthProvider` does. If it still cannot be reached, the page says "Could not sign you in automatically. We could not finish signing you in. You have not been signed out." with "Try again" and "Continue signed out". It showed the person as signed out after one failure, such as a 503 during a signer update.
+- Fix: signing out on a page left open no longer signs out someone who has signed in since. When the browser is signed in with a key that is not known as this person's, only the page and its own token go, and the request names the keys the page knows as this person's, at most 20 (`?account=<pubkey>&account=<pubkey>`), as every sign-out does now. A signer that knows it refuses if the session is of none of their accounts, and a notice says that another account is still signed in. If it says that it ended this account's, the browser was signed in with another key of the same person, and the other tabs and apps sign out too. If it does not answer, the page says so, and asks again on the next page load. **Needs a signer that knows `account`:** an older one ignores it and ends whoever's session it is.
+  - An app that calls `endSignerSession` itself should pass the pubkey it shows (hex, not an npub: with anything else the signer is not asked) as the second argument and the person's keys (`authState.keys`) as the third. A sign-out while another of those is active reaches every tab at once, as before.
+  - If the browser stays signed in with an extension or a bunker under another key, a notice says that other apps are still signed in with another account.
+- Feature: `useBeforeIdentityChange` hands the save a `signal`, aborted once the signer may be the new person's. That is so in the second run, **and in the first once the 2 s are over**: a save that takes longer goes on after the switch. An app that encrypts or signs in its save must look at `signal.aborted` right before, and save the work as it is if it is set.
+- Fix: signing in again right after signing out could lose the new session: the page looked signed in, and a reload or another app showed signed out. A sign-in now waits for a sign-out under way, at most 8 s, with "Finishing your sign-out". Also for one in another tab.
+- Fix: "Try again" on the "not confirmed" notice leaves someone who has signed in since alone.
+
+## 0.59.0
+
+- Feature: `useBeforeIdentityChange(save)`: save unfinished work before the page becomes another person's. An account switch, in the header or made in another tab, waits for `save({ from, to })`, at most 2 s. It runs once more as the page changes hands, for what was typed in between, so it must be safe to run twice. In that second run the signer already belongs to the new person: save the work as it is, and neither encrypt nor sign. Keep the work under `from`, best in `sessionStorage`. It does not run on a sign-out.
+- Feature: `remountOnIdentityChange` on `SharedAuthProvider` and `BackendAuthProvider`, off by default: when one person replaces another, the app's content starts anew, so nothing of the first person stays on the page. Not on a first sign-in, nor when the same person signs in again. **Before turning it on:** save editors with `useBeforeIdentityChange`; close sockets and calls when their component goes; clear on `useIdentityChange` what lives outside React (module caches, stores, IndexedDB) or above the provider (a `QueryClientProvider`); and show a normal "no access" page, since the address stays and may be the first person's document.
+- Fix: `StaySignedInManager` names the account it shows when it ends its sign-ins, so a page left open cannot end those of someone who has signed in since. It needs a signer that knows the `X-Cloistr-Account` header, and works as before with one that does not. An app with its own page: `loadStaySignedIn` returns the list and the account, to pass to `revokeAllStaySignedIn`.
+- Fix: a sign-out in another app also ends a sign-in that took more than one attempt, after a sign-out stamped by a clock that ran ahead.
+- Feature: when signing in on a page load takes more than 10 s, "Signing you in securely" says so and offers "Try again" (a reload) and "Continue signed out". Continuing shows the app and does not end the session. If the signer still answers, the page stays signed out and says "You are signed in as X", with "Reload".
+- Fix: the same when the app is shown after 30 s without an answer and the person has typed, clicked or pasted something there. If they have not, a late answer still signs them in. Only what the person does counts, not a click or an event made by a script; so in a test, `click()` or `dispatchEvent` does not count either.
+- Change: `BackendAuthProvider`: a sign-in names the address it is for (`u` and `method` tags, as in NIP-98): the full address it is posted to. A server that does not know the tags ignores them.
+- Feature: `gate={false}` on `SharedAuthProvider`: the app is never replaced by "Signing you in securely" and decides itself, from `restoreSettled` in `useSharedSession()`. Default unchanged. What such an app must check first is written at the option.
+- Fix: `isResolving` and `restoreSettled` no longer say that the page-load sign-in is over while it still runs, after the app re-rendered or a sign-in was tried and given up meanwhile.
+- Fix: `BackendAuthProvider` keeps its 30 s limit on the page-load sign-in when the page re-renders meanwhile.
+- Fix: a sign-in that worked is not given up when the page that held the Sign In dialog goes as it connects.
+
 ## 0.58.4
 
 - Fix: every opening of the Sign In dialog starts on its first screen (or `initialScreen`) with empty fields, however it was closed. After a password sign-in and a sign-out on the same page it showed "Connecting your identity..." for good, and after a sign-in with a signer link the old link was still in the field for the next person. It also starts anew when someone else signs in or out in another tab while it is open.
