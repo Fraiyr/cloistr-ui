@@ -5,7 +5,7 @@
  * was closed.
  */
 import { it, expect, vi, beforeAll, beforeEach, afterEach, describe } from 'vitest';
-import { createElement as h, act, useSyncExternalStore } from 'react';
+import { createElement as h, act, useEffect, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const PK = 'ab'.repeat(32);
@@ -47,6 +47,8 @@ vi.mock('../lib/approveAfterListening.js', () => ({
   approveAfterListening: async (_s: unknown, go: () => Promise<Response>) => go(),
 }));
 
+import { useNostrAuth } from '../auth/index.js';
+import { takeOrigin } from '../lib/connectionOrigin.js';
 import { LoginModal } from './LoginModal.js';
 import * as session from '../lib/session.js';
 
@@ -264,5 +266,45 @@ describe('someone else signs in, in another tab, while it is open', () => {
     approve();
     await flush();
     expect(closes).toBeGreaterThan(0);
+  });
+});
+
+// From cloistr-pr's review of !113.
+const verdicts: string[] = [];
+/** As Stash does: isOpen={signInOpen && !isConnected}; and saves as the provider does, in an effect. */
+function App() {
+  const { authState } = useNostrAuth() as unknown as { authState: State };
+  useEffect(() => {
+    if (!authState.isConnected) return;
+    const method = authState.method as 'nip07' | 'nip46';
+    const origin = takeOrigin({ signer: null, method });
+    verdicts.push(origin ? session.checkSharedSave({ method, pubkey: PK } as never, origin as never) : 'no-origin');
+  }, [authState.isConnected]);
+  return h(LoginModal, { isOpen: isOpen && !authState.isConnected, signerUrl: SIGNER, onClose: () => { closes++; } });
+}
+const app = async () => { verdicts.length = 0; await act(async () => root.render(h(App))); };
+
+describe('the app closes the dialog in the render that connects', () => {
+  it('extension', async () => {
+    await app();
+    await click('Other ways to sign in');
+    const b = [...modal().querySelectorAll('button')].find((e) => (e.textContent ?? '').trim() === 'Browser extension')!;
+    await act(async () => b.click());
+    await flush();
+    expect(verdicts).toEqual(['ok']);
+  });
+  it('remote signer link', async () => {
+    await app();
+    await enter.link();
+    await submit();
+    expect(verdicts).toEqual(['ok']);
+  });
+  it('password', async () => {
+    await app();
+    await enter.password();
+    await submit();
+    approve();
+    await flush();
+    expect(verdicts).toEqual(['ok']);
   });
 });

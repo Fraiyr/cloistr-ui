@@ -132,6 +132,10 @@ export function LoginModal(props: LoginModalProps) {
   // The sign-in the person started here, until it works or is given up. Its
   // saves carry it (lib/session.ts beginSignIn).
   const signInRef = useRef<SignInAttempt | null>(null);
+  // Here, not in the dialog: an app may close it in the very render that
+  // connects, and the dialog never renders again to see that.
+  const connectedRef = useRef(false);
+  connectedRef.current = !!authState.isConnected;
 
   // Whether a connect that has just returned worked. The auth layer's
   // connectNip07 and connectNip46 report a failure (a refused extension prompt)
@@ -170,7 +174,7 @@ export function LoginModal(props: LoginModalProps) {
   }, [isOpen]);
 
   if (!isOpen) return null;
-  return <LoginDialog key={round} {...props} signInRef={signInRef} connectOutcome={connectOutcome} />;
+  return <LoginDialog key={round} {...props} signInRef={signInRef} connectedRef={connectedRef} connectOutcome={connectOutcome} />;
 }
 
 function sharedPerson(): string | null {
@@ -183,11 +187,12 @@ function sharedPerson(): string | null {
 
 interface LoginDialogProps extends Omit<LoginModalProps, 'isOpen'> {
   signInRef: React.MutableRefObject<SignInAttempt | null>;
+  connectedRef: React.MutableRefObject<boolean>;
   connectOutcome: () => Promise<Outcome>;
 }
 
 /** One opening of the dialog. */
-function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen, signInRef, connectOutcome }: LoginDialogProps) {
+function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen, signInRef, connectedRef, connectOutcome }: LoginDialogProps) {
   const signerUrl = signerUrlProp || getSignerUrl();
   const { connectNip07, connectNip46, connectViaNostrConnect, authState } = useNostrAuth();
   const { isNip07Available } = useAuthHelpers();
@@ -197,8 +202,6 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   // authState.error outlives the dialog: only one from this opening is shown.
   const [tried, setTried] = useState(false);
 
-  const connectedRef = useRef(false);
-  connectedRef.current = !!authState.isConnected;
   // The app closed or removed the dialog itself: it worked if the page is
   // connected (apps close on that), otherwise it was given up.
   const settleSignIn = () => {
