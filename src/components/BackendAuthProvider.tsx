@@ -596,11 +596,17 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       }
       const { challenge, nonce } = await challengeResponse.json();
 
+      // A sign-in names the address it is for: the one the browser posts it to.
+      const verifyUrl = `${config.apiBase}${config.verifyEndpoint}`;
+      const verifyAddress = new URL(verifyUrl, document.baseURI).href;
+
       // Create auth event (NIP-98 style)
       const unsignedEvent: UnsignedEvent = {
         kind: 27235,
         created_at: Math.floor(Date.now() / 1000),
         tags: [
+          ['u', verifyAddress],
+          ['method', 'POST'],
           ['challenge', challenge],
           ['nonce', nonce],
         ],
@@ -617,7 +623,7 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
       }
 
       // Send to backend for verification
-      const verifyResponse = await fetch(`${config.apiBase}${config.verifyEndpoint}`, {
+      const verifyResponse = await fetch(verifyUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ signedEvent }),

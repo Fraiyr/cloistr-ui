@@ -409,3 +409,33 @@ describe('letting go for someone else must not leave the first person behind (fr
     expect(localStorage.getItem('access_token')).toBeNull();
   });
 });
+
+describe('a sign-in names the address it is posted to', () => {
+  afterEach(() => jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' }));
+  it.each([
+    ['the default', 'https://tasks.cloistr.xyz/some/page?x=1#y', {}, 'https://tasks.cloistr.xyz/api/auth/verify'],
+    ['behind a path', 'https://tasks.cloistr.xyz/', { apiBase: '/api/v1' }, 'https://tasks.cloistr.xyz/api/v1/auth/verify'],
+    ['staging', 'https://tasks.staging.cloistr.xyz/', {}, 'https://tasks.staging.cloistr.xyz/api/auth/verify'],
+    ['another port', 'http://localhost:5173/', {}, 'http://localhost:5173/api/auth/verify'],
+    ['a server on another host', 'https://tasks.cloistr.xyz/', { apiBase: 'https://API.example.org:443/v1' }, 'https://api.example.org/v1/auth/verify'],
+    ['a closing slash', 'https://tasks.cloistr.xyz/', { verifyEndpoint: '/auth/verify/' }, 'https://tasks.cloistr.xyz/api/auth/verify/'],
+  ])('%s', async (_what, at, config, address) => {
+    jsdom.reconfigure({ url: at });
+    render(h(BackendAuthProvider, { config: { signerUrl: SIGNER, ...config }, children: h(Backend) }));
+    await soon(() => expect(auth).toBeTruthy());
+    const posts: Array<{ url: string; tags: string[][] }> = [];
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
+      if (i?.method !== 'POST' || !String(u).includes('/auth/verify')) return base(u, i);
+      // Resolved by the browser's own rule for a request, not by our code.
+      const a = here.createElement('a');
+      a.href = String(u);
+      posts.push({ url: a.href, tags: JSON.parse(String(i.body)).signedEvent.tags });
+      return base('/auth/verify', i);
+    });
+    await auth.loginWithExtension();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe(address);
+    expect(posts[0].tags).toEqual([['u', address], ['method', 'POST'], ['challenge', 'c'], ['nonce', 'n']]);
+  });
+});

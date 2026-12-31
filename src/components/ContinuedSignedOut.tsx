@@ -54,6 +54,8 @@ export function useContinuedSignedOut(): ContinuedSignedOut {
   const chooseOnUse = useCallback(() => {
     stopWatching.current();
     const used = (e: Event) => {
+      // The app's own script (el.click(), dispatchEvent) is not the person.
+      if (!e.isTrusted) return;
       if (e.type !== 'keydown' || types(e as KeyboardEvent)) choose();
     };
     // Capture: the app may stop the event.
