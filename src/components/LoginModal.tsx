@@ -6,7 +6,8 @@ import { claimConnection } from '../lib/connectionOrigin.js';
 import QRCode from 'qrcode';
 import type { NostrConnectSession } from '@cloistr/auth';
 import {
-  dropPendingSignOuts,
+  signOutsEnded,
+  signOutUnderWay,
   signedInWithoutSignerSession,
   signerSessionReplaced,
 } from '../lib/signOut.js';
@@ -384,6 +385,19 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   /** False once this sign-in was cancelled or replaced: its late answers count for nothing. */
   const current = (signIn: SignInAttempt | null) => signIn !== null && signInRef.current === signIn;
 
+  // The person signed out a moment ago and the signer has not finished. Its answer
+  // would take the new session away too, so nothing is sent before it.
+  const [finishingSignOut, setFinishingSignOut] = useState(false);
+  /** False if the sign-in was given up meanwhile. */
+  const afterSignOut = async (signIn: SignInAttempt | null): Promise<boolean> => {
+    if (signOutUnderWay()) {
+      setFinishingSignOut(true);
+      await signOutsEnded();
+      setFinishingSignOut(false);
+    }
+    return current(signIn);
+  };
+
   /** It worked. A connection still on its way may land and save after this. */
   const signInDone = () => {
     signInRef.current?.done();
@@ -644,7 +658,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
       return;
     }
     const signIn = startSignIn();
-    dropPendingSignOuts();
+    if (!(await afterSignOut(signIn))) return;
     try {
       const api = `${signerUrl}/api/v1`;
       const beginRes = await fetch(`${api}/users/passkey/login/begin`, {
@@ -775,8 +789,8 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   const handleLightningStart = async () => {
     const signIn = startSignIn();
     stopLightningPoll();
-    dropPendingSignOuts();
     setLocalError(null);
+    if (!(await afterSignOut(signIn))) return;
     try {
       const api = `${signerUrl}/api/v1`;
       const challengeRes = await fetch(`${api}/users/lightning/challenge`, {
@@ -926,7 +940,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   // In 'connect' mode: POST /users/login → GET /keys → connectViaNostrConnect auto-approved.
   const handleLogin = async (e?: React.FormEvent, creds?: { username: string; password: string }) => {
     e?.preventDefault();
-    startSignIn();
+    const signIn = startSignIn();
     const c = creds ?? { username: lf.username, password: lf.password };
     const attempt = ++attemptRef.current;
     retryRef.current = () => handleLogin(undefined, c);
@@ -935,7 +949,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
     try {
       const api = `${signerUrl}/api/v1`;
 
-      dropPendingSignOuts();
+      if (!(await afterSignOut(signIn))) return;
       const loginRes = await fetch(`${api}/users/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1061,7 +1075,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
       }
 
       setSuStatus('Signing you in…');
-      dropPendingSignOuts();
+      if (!(await afterSignOut(signIn))) return;
       const login = await fetch(`${api}/users/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1188,6 +1202,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
 
         <div className="cloistr-modal-content">
           {displayError && <div className="cloistr-error">{displayError}</div>}
+          {finishingSignOut && <p className="cloistr-login-finishing" role="status">Finishing your sign-out…</p>}
 
           {/* ── Method selection ───────────────────────────────────────────── */}
           {screen === 'method' && (

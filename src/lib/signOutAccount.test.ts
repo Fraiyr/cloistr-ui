@@ -73,6 +73,19 @@ it('names every key the page knows as the person’s, each once', async () => {
   expect([holds, shared()]).toEqual([null, null]);
 });
 
+it('names at most 20 keys, which is what the signer takes: the shown and the active one first', async () => {
+  const many = Array.from({ length: 21 }, (_, i) => i.toString(16).padStart(64, '0'));
+  signIn(many[20]);
+  await endSignerSession(SIGNER, A, [...many, A]);
+  expect(asked[0].url.searchParams.getAll('account')).toEqual([A, many[20], ...many.slice(0, 18)]);
+});
+
+it('leaves out what is not a key: the signer refuses the whole request for it', async () => {
+  signIn(A);
+  await endSignerSession(SIGNER, A, ['npub1xyz', '', 'ab', B]);
+  expect(asked[0].url.searchParams.getAll('account')).toEqual([A, B]);
+});
+
 it('without any key it names nobody, and ends the session whosever it is', async () => {
   await endSignerSession(SIGNER);
   expect(asked[0].url.search).toBe('');

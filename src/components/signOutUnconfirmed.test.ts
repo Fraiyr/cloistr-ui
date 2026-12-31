@@ -23,6 +23,8 @@ const LOGOUT = `${SIGNER}/api/v1/users/session/logout`;
 const SIGNED_OUT = { pubkey: null, activePubkey: null, keys: [], isConnected: false, isConnecting: false, isSwitching: false, method: null, error: null };
 const SIGNED_IN = { ...SIGNED_OUT, pubkey: PK, activePubkey: PK, keys: [{ pubkey: PK, method: 'nip46' }], isConnected: true, method: 'nip46' };
 
+// Read as LoginModal loads.
+vi.hoisted(() => { (globalThis as { PublicKeyCredential?: unknown }).PublicKeyCredential ??= class {}; });
 const m = vi.hoisted(() => ({ auth: {} as Record<string, any>, startNostrConnect: null as any }));
 // The page-load restore opens its own signer session.
 vi.mock('@cloistr/auth', async (orig) => ({
@@ -43,6 +45,8 @@ vi.mock('../lib/nip05.js', () => ({ useNip05: () => null, forgetNip05: () => {},
 vi.mock('../lib/useRelayReconnect.js', () => ({ useRelayReconnect: () => {} }));
 vi.mock('./SignerReauthPrompt.js', () => ({ SignerReauthPrompt: () => null }));
 
+import { __resetSignOuts } from '../lib/signOut.js';
+import { __resetSignOutWatch } from '../lib/session.js';
 import { UserMenu } from './UserMenu.js';
 import { LoginModal } from './LoginModal.js';
 import { SharedAuthProvider } from './SharedAuthProvider.js';
@@ -122,6 +126,8 @@ async function clickSignOut() {
 }
 
 beforeEach(() => {
+  __resetSignOuts();
+  __resetSignOutWatch();
   vi.useFakeTimers();
   jsdom.reconfigure({ url: 'https://tasks.cloistr.xyz/' });
   (window as any).__CLOISTR_CONFIG__ = { signerUrl: SIGNER };
@@ -413,17 +419,91 @@ describe('the sign-in window, without one of our providers', () => {
     expect(m.auth.authState.pubkey).toBe(PK_B);
   });
 
-  it('a password sign-in cancels a sign-out still waiting, so it cannot end the new session', async () => {
-    let answer!: (r: Response) => void;
-    logoutReply = () => new Promise((resolve) => { answer = resolve; });
-    await render(h(UserMenu));
-    await clickSignOut();
-    await advance(5_000);
+  // Found on production by cloistr-address: signed in again 0.1 s after signing out,
+  // and the late answer to the sign-out took the new session's cookie away.
+  describe('a sign-out still under way', () => {
+    const LOGIN = `${SIGNER}/api/v1/users/login`;
+    const finishing = () => /Finishing your sign-out/.test(document.body.textContent ?? '');
+    let answer: (r: Response) => void;
+    const submit = async () => {
+      if (!document.querySelector('input[type=password]')) await act(async () => find(/^sign in$/i)!.click());
+      const form = document.querySelector('input[type=password]')!.closest('form')!;
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    };
+    beforeEach(async () => {
+      logoutReply = () => new Promise((resolve) => { answer = resolve; });
+      await render(h(UserMenu));
+      await clickSignOut();
+      await render(page());
+    });
+
+    it('a password sign-in waits for its answer, and says so', async () => {
+      await submit();
+      await advance(1_000);
+      expect([count(LOGIN), finishing()]).toEqual([0, true]);
+      expect(calls.find((c) => path(c.url) === LOGOUT)!.init!.signal, 'never aborted').toBeUndefined();
+      answer(new Response('{}'));
+      await advance(100);
+      expect([count(LOGIN), finishing()]).toEqual([1, false]);
+    });
+
+    it('it does not wait for ever, and the late answer changes nothing here', async () => {
+      await submit();
+      await advance(7_000);
+      expect(count(LOGIN)).toBe(0);
+      await advance(1_100);
+      expect([count(LOGIN), marker()]).toEqual([1, false]);
+      document.cookie = 'cloistr_signed_out=1; domain=.cloistr.xyz; path=/; secure'; // a later sign-out's
+      answer(new Response('{}'));
+      await advance(100);
+      expect(marker()).toBe(true);
+    });
+
+    it('closed while it waits: nothing is sent', async () => {
+      await submit();
+      await render(h(LoginModal, { isOpen: false, onClose: () => {} }));
+      answer(new Response('{}'));
+      await advance(10_000);
+      expect(count(LOGIN)).toBe(0);
+    });
+
+    it.each([
+      ['a passkey', /passkey/i, '/users/passkey/login/begin'],
+      ['Lightning', /lightning/i, '/users/lightning/challenge'],
+    ])('%s waits too', async (_what, name, url) => {
+      await render(h(LoginModal, { key: 'anew', isOpen: true, onClose: () => {} }));
+      await act(async () => find(/other ways to sign in/i)!.click());
+      await act(async () => find(name)!.click());
+      await advance(1_000);
+      expect([count(`${SIGNER}/api/v1${url}`), finishing()]).toEqual([0, true]);
+      answer(new Response('{}'));
+      await advance(100);
+      expect(count(`${SIGNER}/api/v1${url}`)).toBe(1);
+    });
+  });
+
+  it.each([
+    ['answered meanwhile', true, 1_100, 0],
+    ['never answered', false, 8_100, 0],
+    ['stamped by a clock that runs ahead', false, 8_100, 6_000],
+  ])('a sign-out under way in another tab, %s: the sign-in waits', async (_what, answered, until, ahead) => {
+    document.cookie = 'cloistr_signed_out=1; domain=.cloistr.xyz; path=/; secure';
+    document.cookie = `cloistr_signed_out_at=${Date.now() + ahead}; domain=.cloistr.xyz; path=/; secure`;
     await render(page());
-    await signInWithPassword();
-    expect(calls.find((c) => path(c.url) === LOGOUT)!.init!.signal!.aborted).toBe(true);
-    answer(new Response('{}'));
-    await advance(0);
+    await act(async () => find(/^sign in$/i)!.click());
+    const form = document.querySelector('input[type=password]')!.closest('form')!;
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await advance(1_000);
+    expect(count(`${SIGNER}/api/v1/users/login`)).toBe(0);
+    if (answered) document.cookie = 'cloistr_signed_out=; domain=.cloistr.xyz; path=/; max-age=0';
+    await advance(until - 1_000);
+    expect(count(`${SIGNER}/api/v1/users/login`)).toBe(1);
+  });
+
+  it('a sign-out here that failed is not waited for', async () => {
+    await unconfirmedSignOut();
+    await render(page());
+    await signInWithPassword(); // sent at once, or it fails
   });
 });
 
