@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
-import { beginSignIn, type SignInAttempt } from '../lib/session.js';
+import { beginSignIn, getSharedSession, type SignInAttempt } from '../lib/session.js';
+import { whenSessionMayHaveChanged } from '../lib/signedOutElsewhere.js';
 import { LINK_REFUSED, signerRefused } from '../lib/bunkerAddress.js';
 import { claimConnection } from '../lib/connectionOrigin.js';
 import QRCode from 'qrcode';
@@ -117,42 +118,31 @@ function LightningQr({ lnurl }: LightningQrProps) {
   return <canvas ref={canvasRef} className="cloistr-lightning-qr" />;
 }
 
-export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen }: LoginModalProps) {
-  const signerUrl = signerUrlProp || getSignerUrl();
-  const { connectNip07, connectNip46, connectViaNostrConnect, authState } = useNostrAuth();
-  const { isNip07Available } = useAuthHelpers();
+type Outcome = { ok: boolean; error: string | null };
 
-  // Navigation
-  const [screen, setScreen] = useState<Screen>(initialScreen ?? 'method');
-  // With initialScreen set, every opening starts there. Without it, the dialog
-  // keeps whatever screen it was on, as before.
-  useEffect(() => {
-    if (isOpen && initialScreen) setScreen(initialScreen);
-  }, [isOpen, initialScreen]);
+/**
+ * What the dialog shows and what was typed exists only while it is open: the
+ * next opening may be another person's, and must start on the first screen with
+ * empty fields, however it was closed.
+ */
+export function LoginModal(props: LoginModalProps) {
+  const { isOpen } = props;
+  const { authState } = useNostrAuth();
 
-  // A real modal dialog: focus moves in when it opens, Tab stays inside,
-  // Escape closes it, and closing gives focus back to what had it before.
   // The sign-in the person started here, until it works or is given up. Its
   // saves carry it (lib/session.ts beginSignIn).
   const signInRef = useRef<SignInAttempt | null>(null);
+  // Here, not in the dialog: an app may close it in the very render that
+  // connects, and the dialog never renders again to see that.
   const connectedRef = useRef(false);
   connectedRef.current = !!authState.isConnected;
-  // The app closed or removed the dialog itself: it worked if the page is
-  // connected (apps close on that), otherwise it was given up.
-  const settleSignIn = () => {
-    if (connectedRef.current) signInRef.current?.done();
-    else signInRef.current?.abandon();
-    signInRef.current = null;
-  };
-  useEffect(() => {
-    if (!isOpen) settleSignIn();
-  }, [isOpen]);
-  useEffect(() => () => settleSignIn(), []);
+
   // Whether a connect that has just returned worked. The auth layer's
   // connectNip07 and connectNip46 report a failure (a refused extension prompt)
   // only through authState, and the copy a handler holds is from before the
-  // call. So render again and read it then.
-  const outcomeWaiters = useRef<Array<(r: { ok: boolean; error: string | null }) => void>>([]);
+  // call. So render again and read it then. Here, because the app may close the
+  // dialog as soon as it is connected.
+  const outcomeWaiters = useRef<Array<(r: Outcome) => void>>([]);
   const [outcomeAsked, askOutcome] = useState(0);
   useEffect(() => {
     const waiting = outcomeWaiters.current;
@@ -161,13 +151,79 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     waiting.forEach((resolve) => resolve({ ok: !!authState.isConnected && !error, error }));
     // Only when asked: authState is read as of that render.
   }, [outcomeAsked]);
+  const connectOutcome = () =>
+    new Promise<Outcome>((resolve) => {
+      outcomeWaiters.current.push(resolve);
+      askOutcome((n) => n + 1);
+    });
 
+  // Someone else signed in, or out, in another tab while it was open: start
+  // anew. Not for this page's own sign-in, nor while one is under way.
+  const [round, setRound] = useState(0);
+  const mine = useRef<string | null>(null);
+  mine.current = authState.pubkey ?? null;
+  useEffect(() => {
+    if (!isOpen) return;
+    let person = sharedPerson();
+    return whenSessionMayHaveChanged(() => {
+      const now = sharedPerson();
+      if (now === person || signInRef.current) return;
+      person = now;
+      if (now === null || now !== mine.current) setRound((n) => n + 1);
+    });
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+  return <LoginDialog key={round} {...props} signInRef={signInRef} connectedRef={connectedRef} connectOutcome={connectOutcome} />;
+}
+
+function sharedPerson(): string | null {
+  try {
+    return getSharedSession()?.pubkey ?? null;
+  } catch {
+    return null;
+  }
+}
+
+interface LoginDialogProps extends Omit<LoginModalProps, 'isOpen'> {
+  signInRef: React.MutableRefObject<SignInAttempt | null>;
+  connectedRef: React.MutableRefObject<boolean>;
+  connectOutcome: () => Promise<Outcome>;
+}
+
+/** One opening of the dialog. */
+function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSession, initialScreen, signInRef, connectedRef, connectOutcome }: LoginDialogProps) {
+  const signerUrl = signerUrlProp || getSignerUrl();
+  const { connectNip07, connectNip46, connectViaNostrConnect, authState } = useNostrAuth();
+  const { isNip07Available } = useAuthHelpers();
+
+  // Navigation
+  const [screen, setScreen] = useState<Screen>(initialScreen ?? 'method');
+  // authState.error outlives the dialog: only one from this opening is shown.
+  const [tried, setTried] = useState(false);
+
+  // The app closed or removed the dialog itself: it worked if the page is
+  // connected (apps close on that), otherwise it was given up.
+  const settleSignIn = () => {
+    if (connectedRef.current) signInRef.current?.done();
+    else signInRef.current?.abandon();
+    signInRef.current = null;
+  };
+  useEffect(
+    () => () => {
+      settleSignIn();
+      attemptRef.current++; // what is still on its way may not close the next opening
+    },
+    [],
+  );
+
+  // A real modal dialog: focus moves in when it opens, Tab stays inside,
+  // Escape closes it, and closing gives focus back to what had it before.
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   // What Escape does: set below to `dismiss` once the dialog is open.
   const dismissRef = useRef(onClose);
   useEffect(() => {
-    if (!isOpen) return;
     const before = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -181,12 +237,12 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
       document.removeEventListener('keydown', onKey);
       if (before && before.isConnected) before.focus();
     };
-  }, [isOpen]);
+  }, []);
   // A screen change can remove the focused control; keep focus in the dialog.
   useEffect(() => {
     const d = dialogRef.current;
-    if (isOpen && d && !d.contains(document.activeElement)) d.focus();
-  }, [isOpen, screen]);
+    if (d && !d.contains(document.activeElement)) d.focus();
+  }, [screen]);
   const trapTab = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Tab' || !dialogRef.current) return;
     const f = [...dialogRef.current.querySelectorAll<HTMLElement>(
@@ -245,7 +301,6 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   const [staySplit, setStaySplit] = useState(false);
   const [grantNote, setGrantNote] = useState<{ text: string; reduced: boolean } | null>(null);
   useEffect(() => {
-    if (!isOpen) return;
     let live = true;
     void fetchStaySignedInOptions(signerUrl).then((o) => {
       if (live) setStayOptions(o);
@@ -253,7 +308,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     return () => {
       live = false;
     };
-  }, [isOpen, signerUrl]);
+  }, [signerUrl]);
 
   // Signup form
   const [su, setSu] = useState({
@@ -292,8 +347,6 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     };
   }, []);
 
-  if (!isOpen) return null;
-
   // ── Navigation ────────────────────────────────────────────────────────────
 
   const stopLightningPoll = () => {
@@ -325,6 +378,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
    */
   const startSignIn = (): SignInAttempt => {
     endAttempt();
+    setTried(true);
     return (signInRef.current = beginSignIn());
   };
   /** False once this sign-in was cancelled or replaced: its late answers count for nothing. */
@@ -373,12 +427,9 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
   };
 
   // Closing (X, Escape, a click outside) ends a sign-in under way exactly as
-  // Cancel does. From a step that waits (connecting, consent, the Lightning
-  // code) it also goes back to the first screen, so reopening never shows a
-  // dead one. Any other screen is kept, as before.
+  // Cancel does.
   const dismiss = () => {
-    if (['pending', 'consent', 'lightning', 'lightning-confirm'].includes(screen)) goBack();
-    else endAttempt();
+    goBack();
     onClose();
   };
   dismissRef.current = dismiss;
@@ -425,12 +476,6 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     setScreen('pending');
     return true;
   };
-
-  const connectOutcome = () =>
-    new Promise<{ ok: boolean; error: string | null }>((resolve) => {
-      outcomeWaiters.current.push(resolve);
-      askOutcome((n) => n + 1);
-    });
 
   /** An extension or bunker connect, which reports a failure only through authState. */
   const connectDirectly = async (
@@ -1109,7 +1154,7 @@ export function LoginModal({ isOpen, onClose, signerUrl: signerUrlProp, mode = '
     if (e.target === e.currentTarget) dismiss();
   };
 
-  const displayError = localError ?? authState.error;
+  const displayError = localError ?? (tried ? authState.error : null);
 
   const titleMap: Record<Screen, string> = {
     method: 'Sign in or create an account',

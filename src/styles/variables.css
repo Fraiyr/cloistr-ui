@@ -117,7 +117,7 @@
 :root.cloistr-light {
   --cloistr-primary-text: #7c3aed;
   --cloistr-primary-text-strong: #6d28d9;
-  --cloistr-success-text: #047857;
+  --cloistr-success-text: #046c4e;
   --cloistr-warning-text: #92400e;
   --cloistr-error-text: #b91c1c;
   --cloistr-info-text: #1d4ed8;
@@ -137,7 +137,7 @@
   :root:not([data-theme="dark"]):not([data-theme="light"]):not(.cloistr-light) {
     --cloistr-primary-text: #7c3aed;
     --cloistr-primary-text-strong: #6d28d9;
-    --cloistr-success-text: #047857;
+    --cloistr-success-text: #046c4e;
     --cloistr-warning-text: #92400e;
     --cloistr-error-text: #b91c1c;
     --cloistr-info-text: #1d4ed8;
