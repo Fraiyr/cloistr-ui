@@ -12,7 +12,16 @@
  * with an extension or a bunker does neither.
  */
 import { forgetPairing } from './bunkerPairing.js';
-import { clearSharedSession, clearSignedOut, getSharedSession, isSignedOut, markSignedOut, noteSignOut } from './session.js';
+import {
+  clearSharedSession,
+  clearSignedOut,
+  getSharedSession,
+  isSignedOut,
+  markSignedOut,
+  noteSignOut,
+  signedOutAt,
+  type SharedSession,
+} from './session.js';
 
 /** How long a sign-out waits for the signer. The request itself carries on. */
 export const SIGN_OUT_LIMIT_MS = 5_000;
@@ -22,6 +31,8 @@ const NOTICE_ID = 'cloistr-signout-notice';
 const NOTICE_KEY = 'cloistr:signout:notice';
 /** A sign-out the signer had not answered yet when this page was left. */
 const ASKED_KEY = 'cloistr:signout:asked';
+/** A sign-out by name (see Named) that the signer has not answered. */
+const NAMED_KEY = 'cloistr:signout:named';
 
 const pending = new Set<AbortController>();
 let endedByCaller = false;
@@ -48,18 +59,17 @@ function quietly<T>(fn: () => T): T | undefined {
   }
 }
 
-function hideNotice(): void {
-  quietly(() => sessionStorage.removeItem(NOTICE_KEY));
-  quietly(() => sessionStorage.removeItem(ASKED_KEY));
+function removeNotice(): void {
   if (typeof document !== 'undefined') document.getElementById(NOTICE_ID)?.remove();
 }
 
-/**
- * Tell the user what is not known. Built outside React, because signing out
- * unmounts the menu that was clicked and often the whole page.
- */
-function showNotice(signerUrl: string, account?: string, ownKeys?: readonly string[]): void {
-  quietly(() => sessionStorage.setItem(NOTICE_KEY, signerUrl));
+function hideNotice(): void {
+  for (const key of [NOTICE_KEY, ASKED_KEY, NAMED_KEY]) quietly(() => sessionStorage.removeItem(key));
+  removeNotice();
+}
+
+/** Built outside React: signing out unmounts the menu that was clicked and often the whole page. */
+function drawNotice(message: string, onDismiss: () => void, tryAgain?: () => Promise<unknown>): void {
   if (typeof document === 'undefined' || !document.body || document.getElementById(NOTICE_ID)) return;
 
   const notice = document.createElement('div');
@@ -68,9 +78,7 @@ function showNotice(signerUrl: string, account?: string, ownKeys?: readonly stri
   notice.setAttribute('role', 'alert');
 
   const text = document.createElement('p');
-  text.textContent =
-    'You are signed out of this app, but the sign-in service did not confirm it. ' +
-    'Other apps or devices may still be signed in.';
+  text.textContent = message;
 
   const button = (label: string, onClick: (b: HTMLButtonElement) => void) => {
     const b = document.createElement('button');
@@ -80,20 +88,33 @@ function showNotice(signerUrl: string, account?: string, ownKeys?: readonly stri
     b.addEventListener('click', () => onClick(b));
     return b;
   };
-  notice.append(
-    text,
-    button('Try again', (b) => {
+  notice.append(text);
+  if (tryAgain) {
+    notice.append(button('Try again', (b) => {
       b.disabled = true;
-      // After a page load nobody knows whose sign-out this was. Someone signed in
-      // now has done so since, and is left alone.
-      const again = account || !quietly(getSharedSession)
-        ? endSignerSession(signerUrl, account, ownKeys)
-        : retrySignOut(signerUrl);
-      void again.finally(() => { b.disabled = false; });
-    }),
-    button('Dismiss', hideNotice),
-  );
+      void tryAgain().finally(() => { b.disabled = false; });
+    }));
+  }
+  notice.append(button('Dismiss', onDismiss));
   document.body.appendChild(notice);
+}
+
+const NOT_CONFIRMED =
+  'You are signed out of this app, but the sign-in service did not confirm it. ' +
+  'Other apps or devices may still be signed in.';
+const ANOTHER_ACCOUNT =
+  'You are signed out of this app. Other Cloistr apps in this browser are still signed in ' +
+  'with another account. If it is yours, sign out there too.';
+
+/** Tell the user what is not known. */
+function showNotice(signerUrl: string, account?: string, ownKeys?: readonly string[]): void {
+  quietly(() => sessionStorage.setItem(NOTICE_KEY, signerUrl));
+  drawNotice(NOT_CONFIRMED, hideNotice, () =>
+    // After a page load nobody knows whose sign-out this was. Someone signed in
+    // now has done so since, and is left alone.
+    account || !quietly(getSharedSession)
+      ? endSignerSession(signerUrl, account, ownKeys)
+      : retrySignOut(signerUrl));
 }
 
 /** Show the notice again after a page load, until it is dismissed or settled. */
@@ -110,6 +131,14 @@ export function resumeSignOutNotice(): void {
  * the signer has answered; then this page says so if it still does not.
  */
 export async function resumeSignOut(signerUrl: string): Promise<void> {
+  const named = readNamed();
+  if (named) {
+    // Left before the answer: say nothing until the signer has had its time.
+    if (named.told) showNamedNotice(named);
+    const answered = await withinLimit(askByName(named));
+    if (!answered && !named.told && readNamed()) showNamedNotice(named);
+    return;
+  }
   resumeSignOutNotice();
   const leftWaiting = quietly(() => sessionStorage.getItem(ASKED_KEY));
   const signInsBefore = signIns;
@@ -130,12 +159,16 @@ export const signOutUnconfirmed = (): boolean => quietly(isSignedOut) ?? false;
  * `account`: end the session only if it is this pubkey's account's. In the
  * address, not in a header: a header would make the browser ask permission
  * first, and that can be lost while the page is closing.
+ *
+ * 'ended': the signer says it was this account's session that it ended. 'done':
+ * nothing is left to end, but whose session it was is not said. An older signer
+ * does not look at `account`: it ends whoever's session it is and names nobody.
  */
 async function askSigner(
   signerUrl: string,
   controller: AbortController,
   account?: string,
-): Promise<'ended' | 'replaced' | false> {
+): Promise<'ended' | 'done' | false> {
   pending.add(controller);
   try {
     const whose = account ? `?account=${encodeURIComponent(account)}` : '';
@@ -146,15 +179,15 @@ async function askSigner(
       keepalive: true,
       signal: controller.signal,
     });
+    const body = account
+      ? ((await res.json().catch(() => null)) as { code?: unknown; account?: unknown } | null)
+      : null;
     // The session is someone else's now, so this person's is gone already.
-    const replaced =
-      !!account &&
-      res.status === 409 &&
-      ((await res.json().catch(() => null)) as { code?: string } | null)?.code === 'account_mismatch';
+    const replaced = res.status === 409 && body?.code === 'account_mismatch';
     if (!(res.ok || replaced) || controller.signal.aborted) return false;
     quietly(clearSignedOut);
     hideNotice();
-    return replaced ? 'replaced' : 'ended';
+    return res.ok && !!account && body?.account === account ? 'ended' : 'done';
   } catch {
     return false;
   } finally {
@@ -172,19 +205,97 @@ export function someoneElseSignedIn(account?: string | null, ownKeys: readonly s
 }
 
 /**
+ * A sign-out while the browser is signed in with a key that this page does not
+ * know as the person's. It may be somebody else's, so the signer is told whose
+ * session to end, and nothing else is touched before it has said that it was.
+ * Kept until it is answered: without a mark in the shared cookies nothing else
+ * would remember it after a reload.
+ */
+interface Named {
+  signerUrl: string;
+  account: string;
+  /** The browser's session at the time. */
+  shared: Pick<SharedSession, 'pubkey' | 'method' | 'bunkerUrl'>;
+  /** signedOutAt() at the time. */
+  stamp: number;
+  /** The person has seen the notice, or has dismissed it. */
+  told?: 'shown' | 'dismissed';
+}
+
+/** Null too once anyone has signed out or in since: then it no longer applies. */
+function readNamed(): Named | null {
+  const named = quietly(() => JSON.parse(sessionStorage.getItem(NAMED_KEY) ?? 'null') as Named | null);
+  if (!named?.account || !named.signerUrl || !named.shared) return null;
+  if (stillThatSession(named)) return named;
+  quietly(() => sessionStorage.removeItem(NAMED_KEY));
+  return null;
+}
+
+const stillThatSession = (named: Named): boolean =>
+  quietly(() => getSharedSession()?.pubkey) === named.shared.pubkey && signedOutAt() === named.stamp;
+
+const keepNamed = (named: Named) => quietly(() => sessionStorage.setItem(NAMED_KEY, JSON.stringify(named)));
+
+function showNamedNotice(named: Named): void {
+  if (named.told === 'dismissed') return;
+  keepNamed({ ...named, told: 'shown' });
+  drawNotice(
+    NOT_CONFIRMED,
+    () => {
+      if (readNamed()) keepNamed({ ...named, told: 'dismissed' });
+      removeNotice();
+    },
+    async () => {
+      // Someone has signed out or in since: that has settled it.
+      if (stillThatSession(named)) await askByName(named);
+      else hideNotice();
+    },
+  );
+}
+
+/** False at the limit. Not cancelled then: a slow signer may still do it. */
+async function withinLimit(asked: Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), SIGN_OUT_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([asked, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** True once the signer has answered. */
+async function askByName(named: Named): Promise<boolean> {
+  const answer = await askSigner(named.signerUrl, new AbortController(), named.account);
+  // It was this person's session, so the browser was signed in with another key
+  // of theirs. Unless that one rests on an extension or a bunker: that is not the
+  // signer's to end, and whose it is only the person can tell.
+  if (answer === 'ended' && stillThatSession(named)) {
+    if (named.shared.method === 'nip46' && !named.shared.bunkerUrl) {
+      quietly(noteSignOut);
+      quietly(clearSharedSession);
+      forgetPairing();
+    } else {
+      drawNotice(ANOTHER_ACCOUNT, removeNotice);
+    }
+  }
+  return !!answer;
+}
+
+/**
  * Ask the signer to end this browser's session. Resolves within
  * SIGN_OUT_LIMIT_MS and never rejects: true if the signer confirmed. Otherwise
  * the user has been told, and a confirmation that still arrives is honoured.
  * The caller signs out locally whatever the answer.
  *
- * `account`: the pubkey this page shows. If the browser is signed in as another
- * by now, the signer is told whose session to end, so that a page left open does
- * not sign the next person out. Otherwise it ends the session whosever it is:
- * someone who signed in with an extension or their own signer can have one too.
- *
- * `ownKeys`: this person's keys, as far as the page knows them. If the browser is
- * signed in with a key that is neither `account` nor one of these, it is taken
- * for somebody else's: the shared session stays, and no other tab signs out.
+ * `account`: the pubkey this page shows. `ownKeys`: this person's keys, as far as
+ * the page knows them. If the browser is signed in with any other key by now, it
+ * may be somebody else's: the signer is told whose session to end, the shared
+ * session stays, and no other tab signs out unless the signer says that it was
+ * this person's. Otherwise it ends the session whosever it is: someone who signed
+ * in with an extension or their own signer can have one too.
  */
 export async function endSignerSession(
   signerUrl: string,
@@ -192,47 +303,35 @@ export async function endSignerSession(
   ownKeys: readonly string[] = [],
 ): Promise<boolean> {
   const shared = quietly(getSharedSession);
-  const named = account && shared && shared.pubkey !== account ? account : undefined;
-  const theirs = someoneElseSignedIn(account, ownKeys);
+  const named: Named | null = account && shared && someoneElseSignedIn(account, ownKeys)
+    ? { signerUrl, account, shared, stamp: signedOutAt() }
+    : null;
   signOuts += 1;
   const signInsBefore = signIns;
-  if (!theirs) {
+  if (named) {
+    keepNamed(named);
+  } else {
     quietly(noteSignOut);
     quietly(markSignedOut);
   }
-  const marked = !theirs && signOutUnconfirmed();
-  if (!theirs) {
+  const marked = !named && signOutUnconfirmed();
+  if (!named) {
     quietly(clearSharedSession);
     forgetPairing();
+    quietly(() => sessionStorage.setItem(ASKED_KEY, '1'));
   }
-  quietly(() => sessionStorage.setItem(ASKED_KEY, '1'));
   for (const fn of signOutListeners) quietly(fn);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), SIGN_OUT_LIMIT_MS);
-  });
-  // The signer ended it, so the session was this account's after all: another key
-  // of theirs, unknown to this page. Then the shared session goes too, unless it
-  // rests on an extension or a bunker and not on the signer's session.
-  const asked = askSigner(signerUrl, new AbortController(), named).then((answer) => {
-    if (answer === 'ended' && theirs && shared?.method === 'nip46' && !shared.bunkerUrl) {
-      quietly(() => {
-        if (getSharedSession()?.pubkey !== shared.pubkey) return;
-        noteSignOut();
-        clearSharedSession();
-      });
-    }
-    return !!answer;
-  });
-  // Not cancelled at the limit: a slow signer may still do it.
-  const confirmed = await Promise.race([asked, limit]);
-  clearTimeout(timer);
+  const asked = named ? askByName(named) : askSigner(signerUrl, new AbortController()).then(Boolean);
+  const confirmed = await withinLimit(asked);
   quietly(() => sessionStorage.removeItem(ASKED_KEY));
   // After a newer sign-in the notice no longer applies.
   // Confirmed in the meantime by another request: nothing to report either.
   const settledElsewhere = marked && !signOutUnconfirmed();
-  if (!confirmed && !settledElsewhere && signIns === signInsBefore) showNotice(signerUrl, account ?? undefined, ownKeys);
+  if (!confirmed && !settledElsewhere && signIns === signInsBefore) {
+    if (named) showNamedNotice(named);
+    else showNotice(signerUrl, account ?? undefined, ownKeys);
+  }
   return confirmed;
 }
 
