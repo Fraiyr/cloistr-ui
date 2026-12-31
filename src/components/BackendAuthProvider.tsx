@@ -741,10 +741,11 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
    * worse than one whose remote half is best-effort.
    */
   const logout = useCallback(() => {
+    const account = userRef.current?.pubkey;
     blockSignIn();
     // Reports to the user if the signer does not confirm. Skipped when the user
     // menu has just done it.
-    if (config.signerUrl && !signerAlreadyAsked()) void endSignerSession(config.signerUrl);
+    if (config.signerUrl && !signerAlreadyAsked()) void endSignerSession(config.signerUrl, account);
     clearAuth();
   }, [blockSignIn, clearAuth, config.signerUrl]);
 

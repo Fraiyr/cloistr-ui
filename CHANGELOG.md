@@ -3,6 +3,7 @@
 ## 0.59.1
 
 - Fix: `BackendAuthProvider` (Mail) tries the signer three times on a page load, as `SharedAuthProvider` does. If it still cannot be reached, the page says "Could not sign you in automatically" with "Try again" and "Continue signed out". It showed the person as signed out after one failure, such as a 503 during a signer update.
+- Fix: signing out on a page left open no longer ends the signer session of someone who has signed in since. When the browser's shared session is another person's, the request names the account (`?account=<pubkey>`); a signer that knows it refuses, and this page's sign-out counts as done. A signer that does not know it ignores it, as before. An app that calls `endSignerSession` itself should pass the pubkey it shows as the second argument.
 
 ## 0.59.0
 

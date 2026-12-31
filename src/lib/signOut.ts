@@ -12,7 +12,7 @@
  * with an extension or a bunker does neither.
  */
 import { forgetPairing } from './bunkerPairing.js';
-import { clearSharedSession, clearSignedOut, isSignedOut, markSignedOut, noteSignOut } from './session.js';
+import { clearSharedSession, clearSignedOut, getSharedSession, isSignedOut, markSignedOut, noteSignOut } from './session.js';
 
 /** How long a sign-out waits for the signer. The request itself carries on. */
 export const SIGN_OUT_LIMIT_MS = 5_000;
@@ -58,7 +58,7 @@ function hideNotice(): void {
  * Tell the user what is not known. Built outside React, because signing out
  * unmounts the menu that was clicked and often the whole page.
  */
-function showNotice(signerUrl: string): void {
+function showNotice(signerUrl: string, account?: string): void {
   quietly(() => sessionStorage.setItem(NOTICE_KEY, signerUrl));
   if (typeof document === 'undefined' || !document.body || document.getElementById(NOTICE_ID)) return;
 
@@ -84,7 +84,7 @@ function showNotice(signerUrl: string): void {
     text,
     button('Try again', (b) => {
       b.disabled = true;
-      void endSignerSession(signerUrl).finally(() => { b.disabled = false; });
+      void endSignerSession(signerUrl, account).finally(() => { b.disabled = false; });
     }),
     button('Dismiss', hideNotice),
   );
@@ -121,18 +121,28 @@ export const signOutUnconfirmed = (): boolean => quietly(isSignedOut) ?? false;
  * Send the sign-out. Touches nothing of whoever is signed in now. No app token
  * is sent: the signer knows the session by its own cookie, and would look at an
  * Authorization header first.
+ *
+ * `account`: end the session only if it is this pubkey's account's. In the
+ * address, not in a header: a header would make the browser ask permission
+ * first, and that can be lost while the page is closing.
  */
-async function askSigner(signerUrl: string, controller: AbortController): Promise<boolean> {
+async function askSigner(signerUrl: string, controller: AbortController, account?: string): Promise<boolean> {
   pending.add(controller);
   try {
-    const res = await fetch(`${signerUrl}/api/v1/users/session/logout`, {
+    const whose = account ? `?account=${encodeURIComponent(account)}` : '';
+    const res = await fetch(`${signerUrl}/api/v1/users/session/logout${whose}`, {
       method: 'POST',
       credentials: 'include',
       // Let it finish if the page closes.
       keepalive: true,
       signal: controller.signal,
     });
-    if (!res.ok || controller.signal.aborted) return false;
+    // The session is someone else's now, so this person's is gone already.
+    const replaced =
+      !!account &&
+      res.status === 409 &&
+      ((await res.json().catch(() => null)) as { code?: string } | null)?.code === 'account_mismatch';
+    if (!(res.ok || replaced) || controller.signal.aborted) return false;
     quietly(clearSignedOut);
     hideNotice();
     return true;
@@ -148,8 +158,15 @@ async function askSigner(signerUrl: string, controller: AbortController): Promis
  * SIGN_OUT_LIMIT_MS and never rejects: true if the signer confirmed. Otherwise
  * the user has been told, and a confirmation that still arrives is honoured.
  * The caller signs out locally whatever the answer.
+ *
+ * `account`: the pubkey this page shows. If the browser is signed in as another
+ * by now, the signer is told whose session to end, so that a page left open does
+ * not sign the next person out. Otherwise it ends the session whosever it is:
+ * someone who signed in with an extension or their own signer can have one too.
  */
-export async function endSignerSession(signerUrl: string): Promise<boolean> {
+export async function endSignerSession(signerUrl: string, account?: string | null): Promise<boolean> {
+  const shared = quietly(() => getSharedSession()?.pubkey);
+  const named = account && shared && shared !== account ? account : undefined;
   signOuts += 1;
   const signInsBefore = signIns;
   quietly(noteSignOut);
@@ -165,13 +182,13 @@ export async function endSignerSession(signerUrl: string): Promise<boolean> {
     timer = setTimeout(() => resolve(false), SIGN_OUT_LIMIT_MS);
   });
   // Not cancelled at the limit: a slow signer may still do it.
-  const confirmed = await Promise.race([askSigner(signerUrl, new AbortController()), limit]);
+  const confirmed = await Promise.race([askSigner(signerUrl, new AbortController(), named), limit]);
   clearTimeout(timer);
   quietly(() => sessionStorage.removeItem(ASKED_KEY));
   // After a newer sign-in the notice no longer applies.
   // Confirmed in the meantime by another request: nothing to report either.
   const settledElsewhere = marked && !signOutUnconfirmed();
-  if (!confirmed && !settledElsewhere && signIns === signInsBefore) showNotice(signerUrl);
+  if (!confirmed && !settledElsewhere && signIns === signInsBefore) showNotice(signerUrl, named);
   return confirmed;
 }
 
