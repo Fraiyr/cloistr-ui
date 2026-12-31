@@ -182,6 +182,20 @@ export interface SharedAuthProviderProps {
    * to clear (`useIdentityChange`).
    */
   remountOnIdentityChange?: boolean;
+  /**
+   * `false`: never show "Signing you in securely" in place of the app. For an
+   * app that can show something useful by itself while the signer is being
+   * reached, such as one with a valid token of its own. Default true.
+   *
+   * The app then decides, from `useSharedSession()`:
+   * - While `isResolving` is true the person is not known to be signed out. Do
+   *   not show a signed-out page or a sign-in form.
+   * - Show data by the app's own token only if that token's person is the one in
+   *   `getSharedSession()`, and nobody has signed out since it was saved
+   *   (`signedOutAt()`). Otherwise it may be someone else's.
+   * - Nothing can be signed until `authState.isConnected`.
+   */
+  gate?: boolean;
 }
 
 /**
@@ -281,6 +295,7 @@ function SessionSyncInner({
   signerUrl: signerUrlProp,
   resolveSignerRef,
   remountOnIdentityChange = false,
+  gate = true,
 }: SharedAuthProviderProps & {
   resolveSignerRef: React.MutableRefObject<((identity: KeyIdentity) => Promise<SignerInterface>) | undefined>;
 }) {
@@ -493,6 +508,13 @@ function SessionSyncInner({
     }
   }, [authState.isConnecting, authState.isConnected]);
 
+  // The person would rather not wait. The session stays; the restore goes on,
+  // and signs them in if it still succeeds.
+  const stopWaiting = useCallback(() => {
+    setRestoreSettled(true);
+    setIsResolving(false);
+  }, [setIsResolving]);
+
   const attemptAutoConnect = useCallback(async () => {
     if (autoConnectAttempted.current || isAuthenticated || authState.isConnecting) {
       setIsResolving(false);
@@ -622,7 +644,7 @@ function SessionSyncInner({
   // token must still wait for the signer to reconnect. Uses restoreSettled
   // instead of isResolving/isConnecting, which update in different React
   // contexts and have a render gap where the gate drops for one frame.
-  const restoreView = decideRestoreView({
+  const restoreView = !gate ? 'children' : decideRestoreView({
     restoreSettled,
     hasSharedSession: hasSharedSession(),
     isCloistrDomain: isCloistrDomain(),
@@ -643,7 +665,7 @@ function SessionSyncInner({
         // the IDENTICAL view. It previously had no gate at all, which is why
         // mail.cloistr.xyz showed a bare "Loading..." and looked like a
         // different product from the rest of the suite.
-        <AuthRestoreGate />
+        <AuthRestoreGate onContinue={stopWaiting} />
       ) : (
         <IdentityBoundary
           person={authState.isConnected ? authState.activePubkey : null}
@@ -687,6 +709,7 @@ export function SharedAuthProvider({
   onAutoConnectComplete,
   signerUrl,
   remountOnIdentityChange,
+  gate,
 }: SharedAuthProviderProps) {
   // resolveSigner is built inside SessionSyncInner (needs connectViaNostrConnect
   // from the auth context). We hoist it into a stable ref so AuthProvider receives
@@ -715,6 +738,7 @@ export function SharedAuthProvider({
         signerUrl={signerUrl}
         resolveSignerRef={resolveSignerRef}
         remountOnIdentityChange={remountOnIdentityChange}
+        gate={gate}
       >
         {children}
       </SessionSyncInner>

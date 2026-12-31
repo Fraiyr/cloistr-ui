@@ -98,6 +98,9 @@ export function useConnectionGuard(opts: {
       }
       // Switching keys, or wrapping the same signer, is not a new connection.
       if (own && (origin || connectedNow)) saveSharedSession(session, origin);
+      // It worked: a dialog that goes with the page it was on cannot see that,
+      // and would give the sign-in up.
+      if (own && origin && 'signIn' in origin) origin.signIn.done();
       if (origin && 'signIn' in origin) {
         if (method === 'nip46' && known && signer) savePairing(known, pubkey, signer);
         else forgetPairing(); // one from an earlier sign-in

@@ -6,6 +6,10 @@
 - Feature: `remountOnIdentityChange` on `SharedAuthProvider` and `BackendAuthProvider`, off by default: when one person replaces another, the app's content starts anew, so nothing of the first person stays on the page. Not on a first sign-in, nor when the same person signs in again. **Before turning it on:** save editors with `useBeforeIdentityChange`; close sockets and calls when their component goes; clear on `useIdentityChange` what lives outside React (module caches, stores, IndexedDB) or above the provider (a `QueryClientProvider`); and show a normal "no access" page, since the address stays and may be the first person's document.
 - Fix: `StaySignedInManager` names the account it shows when it ends its sign-ins, so a page left open cannot end those of someone who has signed in since. It needs a signer that knows the `X-Cloistr-Account` header, and works as before with one that does not. An app with its own page: `loadStaySignedIn` returns the list and the account, to pass to `revokeAllStaySignedIn`.
 - Fix: a sign-out in another app also ends a sign-in that took more than one attempt, after a sign-out stamped by a clock that ran ahead.
+- Feature: `LoginModal` has `passwordOnly`, for a "confirm it is you" step in session mode: it asks for the username and password and offers no other way in, and `onCancel`, called when the person closes it without signing in. `onSession` is the success. It is a full sign-in, so check in `onSession` that `user` is the person you expected.
+- Feature: when signing in on a page load takes more than 10 s, "Signing you in securely" says so and offers "Try again" (a reload) and "Continue signed out". Continuing shows the app and does not end the session: if the signer still answers, the person is signed in after all.
+- Feature: `gate={false}` on `SharedAuthProvider`: the app is never replaced by "Signing you in securely" and decides itself, from `isResolving` in `useSharedSession()`. Default unchanged. What such an app must check first is written at the option.
+- Fix: a sign-in that worked is not given up when the page that held the Sign In dialog goes as it connects.
 
 ## 0.58.4
 

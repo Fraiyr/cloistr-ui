@@ -1099,7 +1099,12 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
         {restoreView === 'pending' ? (
           <AuthPendingView />
         ) : restoreView === 'gate' ? (
-          <AuthRestoreGate />
+          <AuthRestoreGate
+            onContinue={() => {
+              setRestoreSettled(true);
+              setIsResolving(false);
+            }}
+          />
         ) : (
           // By the app's own login: what the page shows belongs to its token.
           <IdentityBoundary person={user?.pubkey ?? null} remount={remountOnIdentityChange}>

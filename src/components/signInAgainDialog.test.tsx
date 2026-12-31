@@ -104,6 +104,7 @@ vi.mock('../lib/staySignedIn.js', () => ({
 
 import { SharedAuthProvider } from './SharedAuthProvider.js';
 import { LoginModal } from './LoginModal.js';
+import { useNostrAuth } from '../auth/index.js';
 import * as session from '../lib/session.js';
 import { endSignerSession } from '../lib/signOut.js';
 
@@ -245,6 +246,22 @@ describe('signing in again on the same page, Sign In dialog', () => {
     await act(async () => attempts[0].approve());
     await savedAndSurvivesReload('nip46');
   });
+});
+
+it('the page that holds the dialog goes as it connects: the sign-in still counts afterwards', async () => {
+  // As an app's own /login page does: signed in, it is not rendered any more.
+  const begun = vi.spyOn(session, 'beginSignIn');
+  const LoginPage = () => (useNostrAuth().authState.isConnected ? null : h(LoginModal, { isOpen: true, onClose, signerUrl: SIGNER }));
+  await act(async () =>
+    root.render(h(SharedAuthProvider, { autoConnect: false, signerUrl: SIGNER, children: h(LoginPage) })),
+  );
+  act(() => button('Other ways to sign in').click());
+  await act(async () => button('Browser extension').click());
+  await flush();
+  expect(modal()).toBeNull();
+  const signIn = begun.mock.results[begun.mock.results.length - 1].value as session.SignInAttempt;
+  expect(session.checkSharedSave({ method: 'nip07', pubkey: PK }, { signIn })).toBe('ok');
+  begun.mockRestore();
 });
 
 describe('a sign-in given up does not let an old restore back in', () => {
