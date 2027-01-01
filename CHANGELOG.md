@@ -3,6 +3,7 @@
 ## 0.60.0
 
 - Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
+- Fix: "I already have a Nostr key" on the account form is a text button. It was a bright white box in dark mode.
 
 ## 0.59.3
 
