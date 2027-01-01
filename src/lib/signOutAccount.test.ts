@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A sign-out on a page left open must not end the session of the next person. */
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { endSignerSession, onSignOut, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signerSessionReplaced, signOutUnconfirmed } from './signOut.js';
+import { endSignerSession, onSignOut, resumeSignOut, resumeSignOutNotice, signedInWithoutSignerSession, signerSessionReplaced, signOutUnconfirmed, signOutUnderWay } from './signOut.js';
 import * as session from './session.js';
 
 declare const jsdom: { reconfigure(o: { url: string }): void };
@@ -12,6 +12,8 @@ const B = 'cd'.repeat(32);
 let holds: string | null;
 let owns: Record<string, string[]>;
 let knowsAccount: boolean;
+/** Of an account without keys of its own. */
+let identity: string | null;
 let asked: Array<{ url: URL; init: RequestInit }>;
 
 const signIn = (pubkey: string) => session.saveSharedSession({ method: 'nip46', pubkey }, { signIn: session.beginSignIn() });
@@ -27,12 +29,19 @@ beforeEach(() => {
   holds = 'account-a';
   owns = { 'account-a': [A], 'account-b': [B] };
   knowsAccount = true;
+  identity = null;
   asked = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const url = new URL(input);
+    if (url.pathname === '/api/v1/session') {
+      return new Response(JSON.stringify(holds ? { authenticated: true, pubkey: identity ?? owns[holds][0] } : { authenticated: false }));
+    }
+    if (url.pathname === '/api/v1/keys') {
+      return holds ? new Response(JSON.stringify(owns[holds].map((pubkey) => ({ id: pubkey, pubkey })))) : new Response('', { status: 401 });
+    }
     asked.push({ url, init });
     const named = url.searchParams.getAll('account');
-    const account = named.find((k) => holds && owns[holds].includes(k));
+    const account = named.find((k) => holds && (owns[holds].includes(k) || k === identity));
     if (knowsAccount && named.length && holds && !account) {
       return new Response(JSON.stringify({ code: 'account_mismatch' }), { status: 409 });
     }
@@ -414,14 +423,83 @@ describe('an unconfirmed sign-out, seen from another app', () => {
     await endSignerSession(SIGNER, ...args);
   };
 
-  it('asks by the name in the mark, and leaves someone who has signed in since alone', async () => {
+  it('leaves someone who has signed in since alone', async () => {
     signIn(A);
-    await unconfirmed(A, [A, B]);
+    await unconfirmed(A);
     vi.stubGlobal('fetch', works);
     holds = 'account-b';
     await otherApp();
-    expect(asked.map((a) => a.url.searchParams.getAll('account'))).toEqual([[A]]);
+    expect(asked).toHaveLength(0);
     expect([holds, signOutUnconfirmed()]).toEqual(['account-b', false]);
+  });
+
+  it('the person had switched to another of their keys: their session ends', async () => {
+    owns['account-a'] = [B, A];
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', works);
+    await otherApp();
+    expect(asked.map((a) => a.url.searchParams.getAll('account'))).toEqual([[A]]);
+    expect([holds, signOutUnconfirmed()]).toEqual([null, false]);
+  });
+
+  it('an account without keys of its own is known by its identity', async () => {
+    owns['account-a'] = [];
+    identity = A;
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', works);
+    await otherApp();
+    expect([holds, signOutUnconfirmed()]).toEqual([null, false]);
+  });
+
+  it('the session is over: what is left of it goes, by a name that nobody has', async () => {
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', works);
+    holds = null;
+    await otherApp();
+    expect(asked.map((a) => a.url.searchParams.getAll('account'))).toEqual([['0'.repeat(64)]]);
+    expect(signOutUnconfirmed()).toBe(false);
+  });
+
+  it('the signer said nobody is signed in, wrongly: not settled, and no session ends', async () => {
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', async (u: string, i: RequestInit) =>
+      u.endsWith('/session') ? new Response('{"authenticated":false}') : works(u, i));
+    await otherApp();
+    expect([asked.length, holds, signOutUnconfirmed()]).toEqual([1, 'account-a', true]);
+  });
+
+  it.each([['/api/v1/session'], ['/api/v1/keys']])('%s fails: not settled', async (path) => {
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', async (u: string, i: RequestInit) =>
+      u.endsWith(path) ? new Response('', { status: 503 }) : works(u, i));
+    await otherApp();
+    expect([asked.length, holds, signOutUnconfirmed()]).toEqual([0, 'account-a', true]);
+  });
+
+  it.each([
+    ['signs in to the signer', () => signerSessionReplaced(), false],
+    ['signs out in another tab', () => {
+      session.noteSignOut();
+      session.markSignedOut();
+      session.noteSignedOutKey(B);
+    }, true],
+  ])('somebody %s while it is seeing whose session it is: called off', async (_what, then, marked) => {
+    signIn(A);
+    await unconfirmed(A);
+    vi.stubGlobal('fetch', async (u: string, i: RequestInit) => {
+      if (u.endsWith('/keys')) {
+        expect(signOutUnderWay(), 'a sign-in waits for it').toBe(true);
+        then();
+      }
+      return works(u, i);
+    });
+    await otherApp();
+    expect([asked.length, holds, signOutUnconfirmed()]).toEqual([0, 'account-a', marked]);
   });
 
   it('a sign-out by an app that does not say whose: the mark names who was signed in', async () => {
@@ -446,6 +524,7 @@ describe('an unconfirmed sign-out, seen from another app', () => {
     session.markSignedOut();
     session.noteSignedOutKey(B);
     vi.stubGlobal('fetch', works);
+    holds = 'account-b';
     await resumeSignOut(SIGNER);
     expect(asked[0].url.searchParams.getAll('account')).toEqual([B]);
   });
@@ -480,7 +559,8 @@ describe('an unconfirmed sign-out, seen from another app', () => {
     ])('goes at once when %s', async (_what, then) => {
       signIn(A);
       await unconfirmed(A);
-      expect(kept()).toContain(A);
+      expect(kept()).toMatch(/^[0-9a-f]{64}\.\d+$/);
+      expect(document.cookie, 'it does not tell who').not.toContain(A);
       await then();
       expect([kept(), signOutUnconfirmed()]).toEqual([null, false]);
     });

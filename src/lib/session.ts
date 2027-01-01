@@ -6,6 +6,8 @@
  * image works in production (.cloistr.xyz) and staging (.staging.cloistr.xyz).
  */
 
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import type { AuthMethod } from '@cloistr/auth';
 import { withoutBunkerSecret } from './bunkerAddress.js';
 import { getCookieDomain, isCloistrHostname, getEnvironment } from './runtimeConfig.js';
@@ -302,27 +304,40 @@ export function markSignedOut(): void {
   document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT, '1', SESSION_TTL_OPTIONS.never);
 }
 
-/** On a shared computer it tells the next person who was there, so not for longer. */
+/** On a shared computer it can tell the next person who was there, so not for longer. */
 const SIGNED_OUT_KEY_MAX_AGE = SESSION_TTL_OPTIONS['1d'];
+
+const fingerprint = (pubkey: string, at: number): string =>
+  bytesToHex(sha256(utf8ToBytes(`${pubkey.toLowerCase()}.${at}`)));
 
 /**
  * Whose unconfirmed sign-out it is, so that another app can ask about that
  * person's session and nobody else's. Call once, right after noteSignOut(): asking
  * again must not make it last longer. It goes with the mark.
+ *
+ * A hash, so that reading the cookie does not tell who was there. Public keys are
+ * public, so it still confirms a guess: hence the day at most. Not by
+ * crypto.subtle: that answers later, and many apps change page at once.
  */
 export function noteSignedOutKey(pubkey: string): void {
   if (!isBrowser()) return;
-  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT_KEY, `${pubkey}.${signedOutAt()}`, SIGNED_OUT_KEY_MAX_AGE);
+  const at = signedOutAt();
+  document.cookie = buildCookieWithMaxAge(getCookieKeys().SIGNED_OUT_KEY, `${fingerprint(pubkey, at)}.${at}`, SIGNED_OUT_KEY_MAX_AGE);
 }
+
+/** Is this key the one that signed out? */
+export type IsSignedOutKey = (pubkey: string) => boolean;
 
 /**
  * Null if nobody is named: more than a day ago, or marked by a version before
- * 0.59.3. The latter may leave an earlier person's key behind, so the time of the
+ * 0.59.3. The latter may leave an earlier person's behind, so the time of the
  * sign-out has to match.
  */
-export function signedOutKey(): string | null {
-  const [pubkey, at] = (getCookie(getCookieKeys().SIGNED_OUT_KEY) ?? '').split('.');
-  return isSignedOut() && /^[0-9a-f]{64}$/i.test(pubkey) && Number(at) === signedOutAt() ? pubkey : null;
+export function signedOutKey(): IsSignedOutKey | null {
+  const [hash, time] = (getCookie(getCookieKeys().SIGNED_OUT_KEY) ?? '').split('.');
+  const at = Number(time);
+  if (!isSignedOut() || !/^[0-9a-f]{64}$/.test(hash) || at !== signedOutAt()) return null;
+  return (pubkey) => fingerprint(pubkey, at) === hash;
 }
 
 export function isSignedOut(): boolean {
