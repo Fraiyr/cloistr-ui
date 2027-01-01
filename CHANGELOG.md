@@ -4,6 +4,8 @@
 
 - Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
 - Fix: "I already have a Nostr key" on the account form is a text button. It was a bright white box in dark mode.
+- Fix: switching to an extension's account is refused when the extension is on another one by then. The page took the other account's signatures under the first one's name.
+- Fix: when an extension is on another account than the one signed in (`EXTENSION_OTHER_KEY`, `@cloistr/auth` 1.4.4 and 2.0.4), the recovery screen says so. It said "Signing was declined".
 
 ## 0.59.3
 
