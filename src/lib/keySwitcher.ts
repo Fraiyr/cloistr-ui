@@ -28,7 +28,8 @@ import { useNostrAuth, connectNip07, connectNip46, isNip07Supported } from '../a
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import { startNostrConnect } from '@cloistr/auth';
 import type { NostrConnectSession } from '@cloistr/auth';
-import { wrapSignerWithReauth, probeSignerApi, fetchSignerKeysIfSignedIn, isKeyLockedError, cloistrKeyIdFor, KEY_LOCKED } from './signerReauth.js';
+import { EXTENSION_OTHER_KEY, EXTENSION_OTHER_KEY_MESSAGE } from './signerRetry.js';
+import { noteSignerKeys, wrapSignerWithReauth, probeSignerApi, fetchSignerKeysIfSignedIn, isKeyLockedError, cloistrKeyIdFor, KEY_LOCKED } from './signerReauth.js';
 import { unsealSession } from './staySignedIn.js';
 import {
   getActivePubkeyCookie,
@@ -334,6 +335,7 @@ export function useKeySwitcherBootstrap(
         if (!res.ok) return null;
         const body = (await res.json()) as unknown;
         const keys = Array.isArray(body) ? (body as SignerKey[]) : (((body as { keys?: SignerKey[] }).keys) ?? []);
+        noteSignerKeys(keys);
         const keyId = cloistrKeyIdFor(keys, pubkey);
         return keyId ? wrapForKey(signer, keyId, pubkey) : null;
       } catch {
@@ -354,7 +356,12 @@ export function useKeySwitcherBootstrap(
         if (!isNip07Supported()) {
           throw new Error('NIP-07 browser extension not available');
         }
-        return connectNip07();
+        const extension = await connectNip07();
+        // The person may have switched accounts in it since.
+        if ((await extension.getPublicKey()).toLowerCase() !== identity.pubkey.toLowerCase()) {
+          throw Object.assign(new Error(EXTENSION_OTHER_KEY_MESSAGE), { code: EXTENSION_OTHER_KEY });
+        }
+        return extension;
       }
       const keyId = identity.pubkey.slice(0, 16);
       return mintSignerForKey(keyId, identity.pubkey);

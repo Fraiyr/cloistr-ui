@@ -19,9 +19,13 @@ import {
   isSignedOut,
   markSignedOut,
   noteSignOut,
+  noteSignedOutKey,
   signedOutAt,
+  signedOutKey,
+  type IsSignedOutKey,
   type SharedSession,
 } from './session.js';
+import { fetchSignerKeysIfSignedIn, signerSessionPubkey } from './signerReauth.js';
 
 /** How long a sign-out waits for the signer. The request itself carries on. */
 export const SIGN_OUT_LIMIT_MS = 5_000;
@@ -35,6 +39,9 @@ const ASKED_KEY = 'cloistr:signout:asked';
 const NAMED_KEY = 'cloistr:signout:named';
 /** The keys of the person whose sign-out the signer has not confirmed. */
 const KEYS_KEY = 'cloistr:signout:keys';
+
+/** A sign-out this recent is what brought the person to the page. */
+const JUST_NOW_MS = 30_000;
 
 /** How long a sign-in waits for a sign-out under way. */
 export const SIGN_IN_WAIT_MS = 8_000;
@@ -165,8 +172,12 @@ export async function resumeSignOut(signerUrl: string): Promise<void> {
   resumeSignOutNotice();
   const leftWaiting = quietly(() => sessionStorage.getItem(ASKED_KEY));
   const signInsBefore = signIns;
+  // On sign-out some apps send people to another Cloistr address. That page has
+  // nothing of this tab's to go by, only when the shared mark was made.
+  const justNow = () => Math.abs(Date.now() - (quietly(signedOutAt) ?? 0)) < JUST_NOW_MS;
+  const arrived = !leftWaiting && !quietly(() => sessionStorage.getItem(KEYS_KEY)) && signOutUnconfirmed() && justNow();
   const answer = await askAgain(signerUrl, unconfirmedKeys());
-  if (!leftWaiting) return;
+  if (!leftWaiting && !arrived) return;
   quietly(() => sessionStorage.removeItem(ASKED_KEY));
   if (signIns !== signInsBefore) return;
   if (!answer) showNotice(signerUrl);
@@ -215,6 +226,8 @@ async function askSigner(
       : null;
     const other = res.status === 409 && body?.code === 'account_mismatch';
     if (!(res.ok || other) || asked.ignored) return false;
+    // Somebody is signed in after all, and it was not asked about them.
+    if (other && keys[0] === NOBODY) return false;
     quietly(clearSignedOut);
     hideNotice();
     if (other) return 'other';
@@ -224,6 +237,43 @@ async function askSigner(
   } finally {
     pending.delete(asked);
   }
+}
+
+/** A key that no account has: ends what is left of a session that is over, and no live one. */
+const NOBODY = '0'.repeat(64);
+
+/**
+ * The same when only the shared mark says whose sign-out it was. It tells no key,
+ * so see first whose session the signer has now: any key of the account will do,
+ * as the person may have switched to another.
+ */
+async function askByMark(signerUrl: string, isTheirs: IsSignedOutKey, asked: Asked): Promise<Answer> {
+  const at = signedOutAt();
+  // From the start: a sign-in meanwhile has to wait, or to call this off.
+  pending.add(asked);
+  try {
+    const keys = await keysAtSigner(signerUrl);
+    if (asked.ignored || signedOutAt() !== at) return false;
+    const theirs = keys?.find(isTheirs);
+    if (theirs || !keys) return await askSigner(signerUrl, [theirs ?? NOBODY], asked);
+    quietly(clearSignedOut);
+    hideNotice();
+    return 'other';
+  } catch {
+    return false;
+  } finally {
+    pending.delete(asked);
+  }
+}
+
+/** Of the account signed in there. Null: it says nobody is, also when it cannot tell. Throws without an answer. */
+async function keysAtSigner(signerUrl: string): Promise<string[] | null> {
+  const listed = (await fetchSignerKeysIfSignedIn(signerUrl)) as Array<{ id: string; pubkey?: string }> | null;
+  if (!listed || listed.length) return listed && listed.map((k) => k.pubkey ?? k.id);
+  // An account without keys of its own still has an identity.
+  const holder = await signerSessionPubkey(signerUrl);
+  if (!holder) throw new Error('the signer does not say whose session it has');
+  return [holder];
 }
 
 /**
@@ -364,6 +414,9 @@ export async function endSignerSession(
   } else {
     quietly(noteSignOut);
     quietly(markSignedOut);
+    // The shown key, else the one that was signed in.
+    const whose = keys[0] ?? shared?.pubkey;
+    if (whose) quietly(() => noteSignedOutKey(whose));
     stampedHere = signedOutAt();
   }
   const marked = !named && signOutUnconfirmed();
@@ -404,15 +457,22 @@ export function retrySignOut(signerUrl: string): Promise<boolean> {
   return askAgain(signerUrl, unconfirmedKeys()).then(Boolean);
 }
 
-/** Whose sign-out it was, if it was made in this tab. */
-function unconfirmedKeys(): string[] {
+/** Whose sign-out it was: all their keys if it was made in this tab, else what the shared mark tells. */
+function unconfirmedKeys(): string[] | IsSignedOutKey {
   const keys = quietly(() => JSON.parse(sessionStorage.getItem(KEYS_KEY) ?? '[]') as unknown);
-  return Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
+  const here = Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : [];
+  const marked = quietly(signedOutKey);
+  // Another person's sign-out, in another tab, may have come after this tab's.
+  if (here.length && (!marked || here.some(marked))) return here;
+  return marked ?? [];
 }
 
-function askAgain(signerUrl: string, keys: readonly string[]): Promise<Answer> {
+function askAgain(signerUrl: string, whose: readonly string[] | IsSignedOutKey): Promise<Answer> {
   if (!signOutUnconfirmed()) return Promise.resolve('done');
   if (retrying) return retrying;
+  // Without a name it could end the session of somebody who has signed in since.
+  // The mark stays: no app restores a session by itself, and a sign-in clears it.
+  if (typeof whose !== 'function' && !whose.length) return Promise.resolve(false);
   quietly(markSignedOut); // some browsers drop script-set cookies after a week
   const asked: Asked = { at: Date.now(), ignored: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -422,7 +482,8 @@ function askAgain(signerUrl: string, keys: readonly string[]): Promise<Answer> {
       resolve(false);
     }, SIGN_OUT_LIMIT_MS);
   });
-  retrying = Promise.race([askSigner(signerUrl, keys, asked), limit]).finally(() => {
+  const answer = typeof whose === 'function' ? askByMark(signerUrl, whose, asked) : askSigner(signerUrl, whose, asked);
+  retrying = Promise.race([answer, limit]).finally(() => {
     clearTimeout(timer);
     retrying = null;
   });
@@ -463,9 +524,9 @@ export function signerSessionReplaced(): void {
  */
 export function signedInWithoutSignerSession(signerUrl: string): void {
   signIns += 1;
-  const keys = unconfirmedKeys();
+  const whose = unconfirmedKeys();
   hideNotice();
-  void askAgain(signerUrl, keys);
+  void askAgain(signerUrl, whose);
 }
 
 /**

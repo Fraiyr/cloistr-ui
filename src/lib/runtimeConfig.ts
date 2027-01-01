@@ -25,6 +25,8 @@ interface CloistrRuntimeConfig {
   cookieDomain?: string;
   environment?: string;
   services?: Record<string, string>;
+  /** See getSignupTerms. A string when nginx fills the value in. */
+  signupTerms?: boolean | string;
 }
 
 export class RuntimeConfigError extends Error {
@@ -175,4 +177,19 @@ export function getServiceUrlOverrides(): Record<string, string> {
     if (isHttpUrl(url)) out[id] = url.trim();
   }
   return out;
+}
+
+/**
+ * The Terms and Privacy pages that creating an account means agreeing to, or
+ * null: then the Sign In dialog says nothing about it.
+ *
+ * Off unless the site sets `signupTerms: true` and both `services.terms` and
+ * `services.privacy`. Unlike the footer it guesses no address, also not on
+ * cloistr.xyz: nobody can agree to a page that is not there.
+ */
+export function getSignupTerms(): { terms: string; privacy: string } | null {
+  const on = getRuntimeConfig().signupTerms;
+  if (on !== true && on !== 'true') return null;
+  const { terms, privacy } = getServiceUrlOverrides();
+  return terms && privacy ? { terms, privacy } : null;
 }

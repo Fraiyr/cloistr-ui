@@ -1,6 +1,6 @@
 {
   "name": "@cloistr/ui",
-  "version": "0.59.2",
+  "version": "0.60.0",
   "description": "Shared React UI components for Cloistr applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -70,6 +70,7 @@
     "@cloistr:registry": "https://git.aegis-hq.xyz/api/v4/projects/59/packages/npm/"
   },
   "dependencies": {
+    "@noble/hashes": "^2.0.1",
     "@types/qrcode": "^1.5.6",
     "qrcode": "^1.5.4"
   }

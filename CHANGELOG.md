@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.60.0
+
+- Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
+- Fix: "I already have a Nostr key" on the account form is a text button. It was a bright white box in dark mode.
+- Fix: switching to an extension's account is refused when the extension is on another one by then. The page took the other account's signatures under the first one's name.
+- Fix: when an extension is on another account than the one signed in (`EXTENSION_OTHER_KEY`, `@cloistr/auth` 1.4.4 and 2.0.4), the recovery screen says so. It said "Signing was declined".
+
+## 0.59.3
+
+- Fix: a page left open no longer goes on as the first person when somebody else has signed in on the signer's own page. That page does not write the shared cookies, so they still named the first one. Coming back to an open page now asks the signer whose session it has, at most every 5 s; if it is another person's, the page signs out and says "You are signed in as X", with "Reload". Not for an extension or the person's own signer.
+- Fix: another app that repeats a sign-out the signer never confirmed asks about that person by name. It asked without one, which could end the session of somebody who had signed in since. A hash of the person's key and the time is kept for that in a cookie the apps share, until the signer confirms, somebody signs in to the signer, or a day has passed. If nobody is named, it does not ask; a sign-in clears the mark. New dependency: `@noble/hashes`, which `@cloistr/auth` brings already.
+- Fix: the menu button on small screens is 44 px in both directions, as the other header buttons and the footer links have been since 0.55.
+- Fix: the "not confirmed" notice also appears when signing out leads to another Cloistr address.
+
 ## 0.59.2
 
 - Fix: our apps give the signer their name and address when they connect. They were "Unnamed app" in the person's list of connected apps. An app that connects by itself can do the same with `appName` and `appUrl`.

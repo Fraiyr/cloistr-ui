@@ -30,6 +30,19 @@
   cursor: not-allowed;
 }
 
+/* A quiet text button. Without a rule of its own it had the browser's grey box,
+   which is bright white in dark mode. */
+.cloistr-btn-link {
+  background: none;
+  border-color: transparent;
+  color: var(--cloistr-primary-text);
+  text-decoration: underline;
+}
+
+.cloistr-btn-link:hover:not(:disabled) {
+  color: var(--cloistr-primary-text-strong);
+}
+
 .cloistr-btn-primary {
   background: var(--cloistr-primary);
   color: var(--cloistr-primary-fg);
@@ -106,7 +119,6 @@
    focus-visible ring, then the disabled state — no selectors of equal
    specificity compete, so the cascade is deterministic and no media override
    can accidentally win over a base rule. */
-
 .cloistr-toggle {
   display: inline-flex;
   align-items: center;
@@ -333,6 +345,7 @@
 .cloistr-user-menu-trigger:focus-visible,
 .cloistr-footer-link:focus-visible,
 .cloistr-modal-close:focus-visible,
+.cloistr-login-option-note a:focus-visible,
 .cloistr-login-help a:focus-visible,
 .cloistr-login-more-toggle:focus-visible,
 .cloistr-apps-theme-btn:focus-visible {
@@ -496,6 +509,7 @@
   text-align: center;
 }
 
+.cloistr-login-option-note a,
 .cloistr-login-help a {
   color: var(--cloistr-primary-text);
 }
@@ -1571,6 +1585,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  /* 44px tap target, the button itself and not only the box around it. */
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
   background: none;
   border: 0;
   cursor: pointer;

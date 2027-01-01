@@ -186,6 +186,11 @@ export async function withSignerRetry<T>(
   throw lastError;
 }
 
+/** The extension is on another account than the one signed in (@cloistr/auth 1.4.4, 2.0.4). */
+export const EXTENSION_OTHER_KEY = 'EXTENSION_OTHER_KEY';
+export const EXTENSION_OTHER_KEY_MESSAGE =
+  'Your extension is now using another account. Switch it back, or sign in again.';
+
 /** Human-facing copy for a failure, for the recovery UI. */
 export function signerFailureMessage(err: unknown): { title: string; detail: string } {
   // The user chose not to sign in again after the signer lost their key (see
@@ -196,6 +201,10 @@ export function signerFailureMessage(err: unknown): { title: string; detail: str
       detail:
         'Your signing session ended, usually because the signer was updated. Nothing has been lost; it will continue once you are signed in again.',
     };
+  }
+  // Nobody declined here either: the extension answered as somebody else.
+  if (codeOf(err) === EXTENSION_OTHER_KEY || codeOf(err) === 'EXTENSION_BAD_SIGNATURE') {
+    return { title: 'Your extension uses another account', detail: `Nothing was signed. ${EXTENSION_OTHER_KEY_MESSAGE}` };
   }
   switch (classifySignerError(err)) {
     case 'retryable':

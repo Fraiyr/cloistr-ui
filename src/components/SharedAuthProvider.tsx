@@ -407,8 +407,8 @@ function SessionSyncInner({
 
   // Saves the shared session with each new connection, refuses one that a
   // sign-out or Cancel has overtaken, and clears it on disconnect.
-  useConnectionGuard({ ownsSharedSession: true, signerUrl });
   const signedOutChoice = useContinuedSignedOut();
+  useConnectionGuard({ ownsSharedSession: true, signerUrl, onSomeoneElseAtSigner: signedOutChoice.offer });
   const { chosen: goesOnSignedOut, choose: goOnSignedOut, chooseOnUse, reset: endSignedOutChoice, hold } = signedOutChoice;
 
   /**
