@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.61.0
+
+- Feature: `rememberExtension` on `SharedAuthProvider`, off by default: a sign-in with a browser extension survives a page load. The page shows who is signed in and does not ask the extension. What the app tries to sign or decrypt by itself fails with `NEEDS_CLICK`, and a bar offers "Continue with your extension"; what the person does with a click asks it directly. An extension that is on another account by then is refused, and nobody else is signed in. What an app must check first is written at the option. Needs `@cloistr/auth` 2.1.
+  - `extensionAsleep` in `useSharedSession()`: true until the extension has answered. Show nothing private before, and load again what failed when it turns false.
+
 ## 0.60.0
 
 - Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
