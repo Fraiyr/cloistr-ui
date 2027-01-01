@@ -213,8 +213,10 @@ export interface SharedAuthProviderProps {
    *
    * The page shows them as signed in and does NOT ask the extension: not on
    * loading, and not for anything the app does by itself. Such a call fails with
-   * `NEEDS_CLICK`, and a bar offers "Continue with your extension". A call right
-   * after a click goes through. Before turning it on:
+   * `NEEDS_CLICK`, and a bar offers "Continue with your extension". A call goes
+   * through only within a few seconds after a click or key press, anywhere on the
+   * page: so what the app does by itself just after one reaches the extension
+   * too. Before turning it on:
    * - Show nothing private, such as a cache, while `extensionAsleep` is true. Who
    *   is signed in is only remembered until the extension has answered.
    * - Load again what failed with `NEEDS_CLICK` once `extensionAsleep` turns

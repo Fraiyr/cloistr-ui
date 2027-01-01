@@ -2,7 +2,7 @@
 
 ## 0.61.0
 
-- Feature: `rememberExtension` on `SharedAuthProvider`, off by default: a sign-in with a browser extension survives a page load. The page shows who is signed in and does not ask the extension. What the app tries to sign or decrypt by itself fails with `NEEDS_CLICK`, and a bar offers "Continue with your extension"; what the person does with a click asks it directly. An extension that is on another account by then is refused, and nobody else is signed in. What an app must check first is written at the option. Needs `@cloistr/auth` 2.1.
+- Feature: `rememberExtension` on `SharedAuthProvider`, off by default: a sign-in with a browser extension survives a page load. The page shows who is signed in and does not ask the extension. What the app tries to sign or decrypt by itself fails with `NEEDS_CLICK`, and a bar offers "Continue with your extension"; within a few seconds after a click or key press anywhere on the page, a call reaches it directly. An extension that is on another account by then is refused, and nobody else is signed in. What an app must check first is written at the option. Needs `@cloistr/auth` 2.1.
   - `extensionAsleep` in `useSharedSession()`: true until the extension has answered. Show nothing private before, and load again what failed when it turns false.
 
 ## 0.60.0
