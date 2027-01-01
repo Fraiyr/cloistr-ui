@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.0
+
+- Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
+
 ## 0.59.3
 
 - Fix: a page left open no longer goes on as the first person when somebody else has signed in on the signer's own page. That page does not write the shared cookies, so they still named the first one. Coming back to an open page now asks the signer whose session it has, at most every 5 s; if it is another person's, the page signs out and says "You are signed in as X", with "Reload". Not for an extension or the person's own signer.

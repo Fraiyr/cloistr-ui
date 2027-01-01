@@ -333,6 +333,7 @@
 .cloistr-user-menu-trigger:focus-visible,
 .cloistr-footer-link:focus-visible,
 .cloistr-modal-close:focus-visible,
+.cloistr-login-option-note a:focus-visible,
 .cloistr-login-help a:focus-visible,
 .cloistr-login-more-toggle:focus-visible,
 .cloistr-apps-theme-btn:focus-visible {
@@ -496,6 +497,7 @@
   text-align: center;
 }
 
+.cloistr-login-option-note a,
 .cloistr-login-help a {
   color: var(--cloistr-primary-text);
 }

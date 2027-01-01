@@ -15,7 +15,7 @@ import {
 import { useNostrAuth, useAuthHelpers, isValidBunkerUrl } from '../auth/index.js';
 import { isValidHumanName } from '../lib/username.js';
 import { approveAfterListening } from '../lib/approveAfterListening.js';
-import { getSignerUrl } from '../lib/runtimeConfig.js';
+import { getSignerUrl, getSignupTerms } from '../lib/runtimeConfig.js';
 import { fetchStaySignedInOptions, stayFieldsForLogin, describeGrant, STAY_LABELS } from '../lib/staySignedIn.js';
 import type { StayChoice, StayGrant, StaySignedInOptions } from '../lib/staySignedIn.js';
 
@@ -118,6 +118,20 @@ function LightningQr({ lnurl }: LightningQrProps) {
   }, [lnurl]);
 
   return <canvas ref={canvasRef} className="cloistr-lightning-qr" />;
+}
+
+/** Nothing unless the site has switched it on (see getSignupTerms). New tabs: what was typed stays. */
+function SignupTerms({ id, className }: { id?: string; className: string }) {
+  const pages = getSignupTerms();
+  if (!pages) return null;
+  const link = (href: string, label: string) => (
+    <a href={href} target="_blank" rel="noopener noreferrer">{label}</a>
+  );
+  return (
+    <p id={id} className={className}>
+      By creating an account you agree to the {link(pages.terms, 'Terms')} and the {link(pages.privacy, 'Privacy page')}.
+    </p>
+  );
 }
 
 type Outcome = { ok: boolean; error: string | null };
@@ -1233,6 +1247,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                   Pick a username and password. We make your Nostr key and keep it in
                   Cloistr&apos;s signer, so it works in every Cloistr app.
                 </p>
+                <SignupTerms className="cloistr-login-option-note" />
               </div>
 
               {/* Advanced methods — progressive disclosure so the default view
@@ -1483,6 +1498,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                   />
                 </>
               )}
+              <SignupTerms id="su-terms" className="cloistr-login-help" />
               {suStatus && <p className="cloistr-login-help">{suStatus}</p>}
               <div className="cloistr-form-actions">
                 <button
@@ -1496,6 +1512,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                 <button
                   type="submit"
                   className="cloistr-btn cloistr-btn-primary"
+                  aria-describedby={getSignupTerms() ? 'su-terms' : undefined}
                   disabled={
                     suBusy ||
                     !isValidHumanName(su.username) ||

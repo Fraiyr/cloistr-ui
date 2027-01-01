@@ -57,6 +57,7 @@ vi.mock('../lib/approveAfterListening.js', () => ({
 }));
 
 vi.mock('../lib/runtimeConfig.js', () => ({
+  getSignupTerms: () => null,
   getSignerUrl: () => 'https://signer.test',
   getSignerHostname: () => 'signer.test',
 }));
