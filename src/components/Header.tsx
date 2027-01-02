@@ -3,6 +3,7 @@ import { useNostrAuth } from '../auth/index.js';
 import { ServiceMenu } from './ServiceMenu.js';
 import { NotificationBell } from './NotificationBell.js';
 import { UserMenu } from './UserMenu.js';
+import { SkipLink } from './SkipLink.js';
 import { LoginModal } from './LoginModal.js';
 import { getSignerUrl, isServiceDisabled } from '../lib/runtimeConfig.js';
 import { resolveServiceUrl } from '../lib/services.js';
@@ -120,6 +121,7 @@ export function Header({
   return (
     <>
       <header className="cloistr-header">
+        <SkipLink />
         <div className="cloistr-header-left">
           {/* Mount point for AppShell's single nav trigger.
               The model puts ONE control "in the shared header, in the same

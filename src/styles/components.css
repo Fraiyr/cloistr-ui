@@ -265,6 +265,31 @@
   border-bottom: 1px solid var(--cloistr-border);
 }
 
+/* First in the header, out of sight until Tab reaches it. Not display:none,
+   which would take it out of reach too. */
+.cloistr-skip-link {
+  position: absolute;
+  top: var(--cloistr-space-sm);
+  left: var(--cloistr-space-sm);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--cloistr-space-md);
+  border: 2px solid var(--cloistr-primary);
+  border-radius: var(--cloistr-radius-md);
+  background: var(--cloistr-bg-elevated);
+  color: var(--cloistr-text);
+}
+.cloistr-skip-link:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+/* The page got the focus to read on from there, not as a control. */
+main[tabindex='-1']:focus {
+  outline: none;
+}
+
 .cloistr-header-left,
 .cloistr-header-right {
   display: flex;

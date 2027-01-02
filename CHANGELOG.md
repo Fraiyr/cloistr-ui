@@ -3,6 +3,8 @@
 ## Next
 
 - Fix: `AppShell` has no `<main>` of its own any more. It went around everything in the shell, so an app with its own had two inside each other (Stash, Docs, Sheets, Slides), and where the header and footer are in the shell they were part of it (Mail, Space). Styles and `data-testid="workspace"` are unchanged. **Before raising the version:** an app that relies on the shell's must put `<main>` around its page, without the header and footer. That is Mail, and Space, whose page area is a `div` for this reason.
+- Feature: `Header` starts with "Skip to content", seen when Tab reaches it. It goes to the page's `<main>`, or to what follows the header if there is none. An app with a skip link of its own (Space) should drop it.
+- Fix: the waiting and "could not sign you in" screens that the providers show in place of the app are in a `<main>`. An app that shows `AuthRestoreGate` itself puts it in its own (Tasks).
 
 ## 0.60.0
 

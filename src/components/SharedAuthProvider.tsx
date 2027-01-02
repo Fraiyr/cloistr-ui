@@ -682,7 +682,7 @@ function SessionSyncInner({
   return (
     <SharedSessionContext.Provider value={sharedSessionValue}>
       {restoreView === 'pending' ? (
-        <AuthPendingView />
+        <main><AuthPendingView /></main>
       ) : restoreView === 'gate' ? (
         // Shared "signing you in" view shown while the silent SSO restore runs
         // (bounded by the 3s cap). Gives every SharedAuthProvider app a single,
@@ -693,7 +693,7 @@ function SessionSyncInner({
         // the IDENTICAL view. It previously had no gate at all, which is why
         // mail.cloistr.xyz showed a bare "Loading..." and looked like a
         // different product from the rest of the suite.
-        <AuthRestoreGate onContinue={stopWaiting} />
+        <main><AuthRestoreGate onContinue={stopWaiting} /></main>
       ) : (
         <IdentityBoundary
           person={authState.isConnected ? authState.activePubkey : null}

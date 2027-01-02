@@ -1170,14 +1170,16 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
     <SharedSessionContext.Provider value={sharedSessionValue}>
       <BackendAuthContext.Provider value={value}>
         {restoreView === 'pending' ? (
-          <AuthPendingView />
+          <main><AuthPendingView /></main>
         ) : restoreView === 'gate' ? (
-          <AuthRestoreGate onContinue={stopWaiting} />
+          <main><AuthRestoreGate onContinue={stopWaiting} /></main>
         ) : couldNotCheck && !user && hasSharedSession() ? (
-          <AuthRestoreGate
-            error="We could not finish signing you in. You have not been signed out."
-            onContinue={stopWaiting}
-          />
+          <main>
+            <AuthRestoreGate
+              error="We could not finish signing you in. You have not been signed out."
+              onContinue={stopWaiting}
+            />
+          </main>
         ) : (
           // By the app's own login: what the page shows belongs to its token.
           <IdentityBoundary person={user?.pubkey ?? null} remount={remountOnIdentityChange}>
