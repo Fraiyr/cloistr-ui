@@ -144,8 +144,11 @@ interface Credentials {
 /** A sign-in code as the signer wants it: apps show "123 456", recovery codes are small letters. */
 const cleanCode = (typed: string) => typed.replace(/[\s-]/g, '').toLowerCase();
 
-/** A shorter code cannot be right, and the signer counts every wrong one toward a lockout. */
-const CODE_LENGTH = 6;
+/**
+ * Whether a code can be right: 6 numbers from the app, or a recovery code of 16
+ * signs. The signer counts every wrong one toward a lockout, so no other is sent.
+ */
+const canBeCode = (code: string, recovery: boolean) => (recovery ? /^[0-9a-f]{16}$/ : /^[0-9]{6}$/).test(code);
 
 /**
  * What the dialog shows and what was typed exists only while it is open: the
@@ -1109,7 +1112,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   const handleCode = (e: React.FormEvent) => {
     e.preventDefault();
     const sent = cleanCode(code);
-    if (!codeForRef.current || sent.length < CODE_LENGTH) return;
+    if (!codeForRef.current || !canBeCode(sent, recoveryCode)) return;
     void handleLogin(undefined, codeForRef.current, sent);
   };
 
@@ -1522,7 +1525,7 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                 <button
                   type="submit"
                   className="cloistr-btn cloistr-btn-primary"
-                  disabled={cleanCode(code).length < CODE_LENGTH || lfBusy || authState.isConnecting}
+                  disabled={!canBeCode(cleanCode(code), recoveryCode) || lfBusy || authState.isConnecting}
                 >
                   {lfBusy || authState.isConnecting ? 'Connecting...' : 'Log In'}
                 </button>

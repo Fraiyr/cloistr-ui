@@ -244,13 +244,18 @@ describe('an account with two-factor sign-in', () => {
     expect(modal().querySelector('.cloistr-error')).toBeNull();
   });
 
-  it('cannot send an unfinished code: the signer counts every wrong one toward a lockout', async () => {
+  it('cannot send what cannot be a code: the signer counts every wrong one toward a lockout', async () => {
     await enterPassword();
-    for (const unfinished of ['', '04291', '042 91', '- -   ']) {
-      type('lf-code', unfinished);
-      expect(button('Log In')!.disabled, unfinished).toBe(true);
-      await submit();
-    }
+    const refused = async (codes: string[]) => {
+      for (const code of codes) {
+        type('lf-code', code);
+        expect(button('Log In')!.disabled, code).toBe(true);
+        await submit();
+      }
+    };
+    await refused(['', '04291', '042 91', '- -   ', '0429170', '04291a', RECOVERY]);
+    act(() => button('Use a recovery code')!.click());
+    await refused(['', APP_CODE, RECOVERY.slice(1), RECOVERY + '0']);
     expect(sent).toHaveLength(1);
   });
 
