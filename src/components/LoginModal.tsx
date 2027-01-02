@@ -60,7 +60,7 @@ export function maskConnectSecret(uri: string): string {
   return uri.replace(/([?&]secret=)[^&]*/i, '$1••••••');
 }
 
-type Screen = 'method' | 'bunker' | 'login' | 'signup' | 'pending' | 'consent' | 'lightning' | 'lightning-confirm' | 'granted';
+type Screen = 'method' | 'bunker' | 'login' | 'code' | 'signup' | 'pending' | 'consent' | 'lightning' | 'lightning-confirm' | 'granted';
 
 /**
  * Login modal with NIP-07, NIP-46, password login, Lightning login, and signup options.
@@ -135,6 +135,17 @@ function SignupTerms({ id, className }: { id?: string; className: string }) {
 }
 
 type Outcome = { ok: boolean; error: string | null };
+
+interface Credentials {
+  username: string;
+  password: string;
+}
+
+/** A sign-in code as the signer wants it: apps show "123 456", recovery codes are small letters. */
+const cleanCode = (typed: string) => typed.replace(/[\s-]/g, '').toLowerCase();
+
+/** A shorter code cannot be right, and the signer counts every wrong one toward a lockout. */
+const CODE_LENGTH = 6;
 
 /**
  * What the dialog shows and what was typed exists only while it is open: the
@@ -309,6 +320,18 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   const [lf, setLf] = useState({ username: '', password: '' });
   const [lfBusy, setLfBusy] = useState(false);
 
+  // Second step for an account with two-factor sign-in: the signer accepted
+  // the password and asks for a code. It is sent with the password once more.
+  const [code, setCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState(false);
+  const codeForRef = useRef<Credentials | null>(null);
+  const codeFieldRef = useRef<HTMLInputElement>(null);
+  // The code is the only thing to do on its screen, so the field has the focus,
+  // also after a wrong code.
+  useEffect(() => {
+    if (screen === 'code' && !lfBusy) codeFieldRef.current?.focus();
+  }, [screen, recoveryCode, lfBusy]);
+
   // "Stay signed in" (lib/staySignedIn.ts). Null options = a signer without
   // the feature: the form renders exactly as before and sends no new fields.
   // Defaults to "this session only": staying signed in is opt-in.
@@ -433,6 +456,9 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
     setBunkerUrl('');
     setLf({ username: '', password: '' });
     setLfBusy(false);
+    setCode('');
+    setRecoveryCode(false);
+    codeForRef.current = null;
     setStayChoice('session');
     setStaySplit(false);
     setGrantNote(null);
@@ -953,11 +979,15 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   // Password login for existing Cloistr accounts.
   // In 'session' mode: returns the JWT to the caller via onSession().
   // In 'connect' mode: POST /users/login → GET /keys → connectViaNostrConnect auto-approved.
-  const handleLogin = async (e?: React.FormEvent, creds?: { username: string; password: string }) => {
+  // An account with two-factor sign-in gets no token for the password alone:
+  // the 'code' screen then calls this again with mfaCode.
+  const handleLogin = async (e?: React.FormEvent, creds?: Credentials, mfaCode?: string) => {
     e?.preventDefault();
     const signIn = startSignIn();
     const c = creds ?? { username: lf.username, password: lf.password };
     const attempt = ++attemptRef.current;
+    // Without the code: it may have expired by then, and a recovery code is used
+    // up. The signer asks for a new one.
     retryRef.current = () => handleLogin(undefined, c);
     setLocalError(null);
     setLfBusy(true);
@@ -972,20 +1002,38 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
         body: JSON.stringify({
           username: c.username,
           password: c.password,
+          ...(mfaCode ? { mfa_code: mfaCode } : {}),
           ...stayFieldsForLogin(stayOptions, stayChoice, staySplit),
         }),
       });
       if (!loginRes.ok) {
-        const b = await loginRes.json().catch(() => ({}));
-        throw new Error((b as { error?: string }).error || `Login failed (${loginRes.status})`);
+        const b = (await loginRes.json().catch(() => ({}))) as { error?: string };
+        if (mfaCode && loginRes.status === 401 && b.error === 'invalid MFA code') {
+          if (live(attempt)) setCode('');
+          throw new Error(
+            recoveryCode
+              ? "That recovery code didn't work. Each one works only once."
+              : "That code didn't work. Enter the one your authenticator app shows now.",
+          );
+        }
+        throw new Error(b.error || `Login failed (${loginRes.status})`);
       }
       const loginBody = (await loginRes.json()) as {
         token?: string;
         expires_at?: string;
         user?: unknown;
+        mfa_required?: boolean;
         stay_signed_in?: StayGrant;
       };
       const token = loginBody.token;
+      if (!token && loginBody.mfa_required) {
+        if (!live(attempt)) return;
+        codeForRef.current = c;
+        setCode('');
+        setRecoveryCode(false);
+        setScreen('code');
+        return;
+      }
       if (!token) throw new Error('Login response missing token');
       signerSessionReplaced();
       if (!live(attempt)) return; // cancelled while the signer was checking
@@ -1056,6 +1104,13 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
     } finally {
       setLfBusy(false);
     }
+  };
+
+  const handleCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    const sent = cleanCode(code);
+    if (!codeForRef.current || sent.length < CODE_LENGTH) return;
+    void handleLogin(undefined, codeForRef.current, sent);
   };
 
   // Signup: register → login (credentials:'include' → session cookie).
@@ -1183,12 +1238,14 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
     if (e.target === e.currentTarget) dismiss();
   };
 
-  const displayError = localError ?? (tried ? authState.error : null);
+  // The code step comes before any connect: an error there is an earlier attempt's.
+  const displayError = localError ?? (tried && screen !== 'code' ? authState.error : null);
 
   const titleMap: Record<Screen, string> = {
     method: 'Sign in or create an account',
     bunker: 'Remote signer',
     login: 'Sign in with Cloistr',
+    code: 'Enter your sign-in code',
     signup: 'Create your account',
     pending: 'Connecting…',
     consent: 'Confirm Access',
@@ -1216,7 +1273,9 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
         </div>
 
         <div className="cloistr-modal-content">
-          {displayError && <div className="cloistr-error">{displayError}</div>}
+          {displayError && (
+            <div className="cloistr-error" role={screen === 'code' ? 'alert' : undefined}>{displayError}</div>
+          )}
           {finishingSignOut && <p className="cloistr-login-finishing" role="status">Finishing your sign-out…</p>}
 
           {/* ── Method selection ───────────────────────────────────────────── */}
@@ -1412,6 +1471,58 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
                   type="submit"
                   className="cloistr-btn cloistr-btn-primary"
                   disabled={!lf.username || !lf.password || lfBusy || authState.isConnecting}
+                >
+                  {lfBusy || authState.isConnecting ? 'Connecting...' : 'Log In'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ── Two-factor code, after the password ────────────────────────── */}
+          {screen === 'code' && (
+            <form onSubmit={handleCode} className="cloistr-login-form">
+              <p id="lf-code-help" className="cloistr-login-help">
+                {recoveryCode
+                  ? 'One of the codes you saved when you turned on two-factor sign-in. Each works once.'
+                  : 'Your account has two-factor sign-in. Open your authenticator app and enter the 6 numbers it shows for Cloistr.'}
+              </p>
+              <label htmlFor="lf-code">{recoveryCode ? 'Recovery code' : 'Code'}</label>
+              <input
+                key={recoveryCode ? 'recovery' : 'app'}
+                id="lf-code"
+                ref={codeFieldRef}
+                type="text"
+                inputMode={recoveryCode ? 'text' : 'numeric'}
+                autoComplete={recoveryCode ? 'off' : 'one-time-code'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-describedby="lf-code-help"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                className="cloistr-input"
+              />
+              <button
+                type="button"
+                className="cloistr-btn cloistr-btn-link"
+                onClick={() => { setLocalError(null); setCode(''); setRecoveryCode((v) => !v); }}
+                disabled={lfBusy}
+              >
+                {recoveryCode ? 'Use my authenticator app' : 'Use a recovery code'}
+              </button>
+              <div className="cloistr-form-actions">
+                <button
+                  type="button"
+                  className="cloistr-btn cloistr-btn-secondary"
+                  onClick={goBack}
+                  disabled={lfBusy}
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  className="cloistr-btn cloistr-btn-primary"
+                  disabled={cleanCode(code).length < CODE_LENGTH || lfBusy || authState.isConnecting}
                 >
                   {lfBusy || authState.isConnecting ? 'Connecting...' : 'Log In'}
                 </button>

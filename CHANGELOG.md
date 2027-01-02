@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.61.0
+
+- Fix: an account with two-factor sign-in can sign in. After the password the dialog asks for the code from the authenticator app, or for a recovery code. It said "Login response missing token", on every page. Spaces in a pasted code are removed, a wrong code is said plainly, and an unfinished one cannot be sent, because the signer counts wrong codes toward a lockout. "Try again" after a failed connect asks for a new code. No change for apps.
+
 ## 0.60.0
 
 - Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
