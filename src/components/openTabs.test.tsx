@@ -8,9 +8,9 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { createElement as h, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { JSDOM, type CookieJar } from 'jsdom';
+import { finalizeEvent, getPublicKey, type EventTemplate } from 'nostr-tools/pure';
 
 vi.mock('qrcode', () => ({ default: { toCanvas: () => Promise.resolve() }, toCanvas: () => Promise.resolve() }));
-vi.mock('nostr-tools/pure', async (orig) => ({ ...(await orig<object>()), verifyEvent: () => true }));
 
 import { useNostrAuth } from '../auth/index.js';
 import { SharedAuthProvider } from './SharedAuthProvider.js';
@@ -25,7 +25,9 @@ declare const jsdom: { reconfigure(o: { url: string }): void; cookieJar: CookieJ
 
 const SIGNER = 'https://signer.cloistr.xyz';
 const X = 'cd'.repeat(32);
-const Y = 'ab'.repeat(32);
+/** Y signs in with an extension, and @cloistr/auth 2 checks what it signed. */
+const KEY_OF_Y = new Uint8Array(32).fill(7);
+const Y = getPublicKey(KEY_OF_Y);
 const here = document;
 let other: JSDOM;
 let root: Root;
@@ -84,7 +86,7 @@ beforeEach(() => {
   sessionStorage.clear();
   const w = window as unknown as Record<string, unknown>;
   w.__CLOISTR_CONFIG__ = { signerUrl: SIGNER, baseDomain: 'cloistr.xyz', environment: 'production' };
-  w.nostr = { getPublicKey: async () => Y, signEvent: async (e: object) => ({ ...e, id: 'i', sig: 's' }) };
+  w.nostr = { getPublicKey: async () => Y, signEvent: async (e: EventTemplate) => finalizeEvent({ ...e }, KEY_OF_Y) };
   cookieChange = new EventTarget();
   delete w.cookieStore;
   session.__resetSignOutWatch();
