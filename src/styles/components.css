@@ -1386,6 +1386,8 @@ main[tabindex='-1']:focus {
   padding: var(--cloistr-space-md) var(--cloistr-space-lg);
   border-top: 1px solid var(--cloistr-border);
   background: var(--cloistr-bg);
+  /* Inside the window's 1px border; square corners stuck out of it. */
+  border-radius: 0 0 calc(var(--cloistr-radius-lg) - 1px) calc(var(--cloistr-radius-lg) - 1px);
 }
 
 .cloistr-modal-actions {

@@ -377,12 +377,13 @@ function MenuBar({ sections }: { sections: MenuSection[] }) {
   return (
     <div className="cloistr-appshell-menubar" role="menubar" aria-label="Application menu">
       {sections.map((section, index) => (
-        <div className="cloistr-appshell-menubar-section" key={section.label}>
+        <div className="cloistr-appshell-menubar-section" role="none" key={section.label}>
           <button
             type="button"
             ref={(el) => {
               triggers.current[index] = el;
             }}
+            role="menuitem"
             className="cloistr-appshell-menubar-trigger"
             aria-haspopup="true"
             aria-expanded={openLabel === section.label}

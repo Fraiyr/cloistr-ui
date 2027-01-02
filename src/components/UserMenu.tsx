@@ -223,6 +223,7 @@ export function UserMenu({
   }
 
   const shortPubkey = `${identity.slice(0, 8)}...${identity.slice(-4)}`;
+  const initials = identity.slice(0, 2).toUpperCase();
   const hasMultipleKeys = authState.keys.length > 1;
 
   // NIP-05 when the domain vouches for one, hex otherwise. `activeNip05` is null
@@ -349,11 +350,11 @@ export function UserMenu({
            pfp, the names should only be shown when that menu is expanded."
            With no visible text the button needs an accessible name, and a title
            so the identity is still recoverable on hover. */
-        aria-label={`Account menu for ${triggerLabel}`}
+        aria-label={accountMenuLabel(triggerLabel, initials)}
         title={triggerLabel}
       >
         <span className="cloistr-user-avatar">
-          {identity.slice(0, 2).toUpperCase()}
+          {initials}
         </span>
       </button>
 
@@ -382,6 +383,15 @@ export function UserMenu({
       )}
     </div>
   );
+}
+
+/**
+ * The account button's name. It holds the letters the button shows, so that
+ * somebody who works by voice can say what they see (WCAG 2.5.3).
+ */
+export function accountMenuLabel(who: string, initials: string): string {
+  const seen = who.toLowerCase().includes(initials.toLowerCase());
+  return `Account menu for ${who}${seen ? '' : ` (${initials})`}`;
 }
 
 /**

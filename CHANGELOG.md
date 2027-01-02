@@ -10,6 +10,9 @@
 - Fix: a field with `autoFocus` in a `Modal` keeps the focus; Tab skips what is disabled or hidden; each title has an id of its own (it was `modal-title` in all); the page stays locked until the last one closes.
 - Feature: a user menu for an account without a Nostr key: `auth={{ authenticated, name, onLogout, onSettings }}` on `Header`, `name` being a name or e-mail address. Signing out calls `onLogout` and asks the signer nothing. `onSettings` opens an app's own settings, with a key too.
 - Fix: the close button of a pop-up message shows a cross. It showed the text `\u00D7`, in every app.
+- Fix: the menu bar of `AppShell` holds menu items. A test that looks for "File" as a `button` must look for a `menuitem`.
+- Fix: the account button's name holds the two letters it shows, for voice control: "Account menu for bob@example.org (90)". The letters are left out where the name has them already.
+- Fix: no light corners below the footer of a `Modal` in the light theme.
 
 ## 0.61.0
 

@@ -115,7 +115,7 @@ describe('the collapsed control shows no name', () => {
     // A button whose only content is two initials in a span is not a usable
     // control for a screen reader; removing the visible text must not remove
     // the identity from the accessibility tree.
-    expect(src()).toMatch(/aria-label=\{`Account menu for \$\{triggerLabel\}`\}/);
+    expect(src()).toMatch(/aria-label=\{accountMenuLabel\(triggerLabel, initials\)\}/);
   });
 
   it('still shows the identity once expanded', () => {
