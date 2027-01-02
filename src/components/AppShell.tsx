@@ -199,6 +199,10 @@ export interface AppShellProps {
   nav?: ReactNode;
   /** Optional app commands, as DATA. See the note above. */
   menu?: MenuSection[];
+  /**
+   * The content beside the rail. The shell adds no `<main>`: put one around your
+   * page, without the Header and the Footer, here or around the shell.
+   */
   children?: ReactNode;
 }
 
@@ -504,9 +508,11 @@ export function AppShell({
           </aside>
         ) : null}
 
-        <main className="cloistr-appshell-content" data-testid="workspace">
+        {/* Not a <main>: apps put their Header and Footer in here, or the whole
+            shell inside their own <main>. Only the app knows where its page is. */}
+        <div className="cloistr-appshell-content" data-testid="workspace">
           {children}
-        </main>
+        </div>
       </div>
 
       {drawerOpen ? (

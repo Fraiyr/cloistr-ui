@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- Fix: `AppShell` has no `<main>` of its own any more. It went around everything in the shell, so an app with its own had two inside each other (Stash, Docs, Sheets, Slides), and where the header and footer are in the shell they were part of it (Mail, Space). Styles and `data-testid="workspace"` are unchanged. **Before raising the version:** an app that relies on the shell's must put `<main>` around its page, without the header and footer. That is Mail, and Space, whose page area is a `div` for this reason.
+
 ## 0.60.0
 
 - Feature: the Sign In dialog can say "By creating an account you agree to the Terms and the Privacy page.", beside "Create an account" and on the form itself. Off by default. A site switches it on in `/config.js` with `signupTerms: true` and both `services.terms` and `services.privacy`; if either address is missing or is not http(s), nothing is shown. Both links open in a new tab. The footer uses the same two addresses.
