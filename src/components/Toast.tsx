@@ -121,7 +121,7 @@ function ToastItem({
           onClick={handleDismiss}
           aria-label="Dismiss"
         >
-          \u00D7
+          {'\u00D7'}
         </button>
       )}
     </div>
