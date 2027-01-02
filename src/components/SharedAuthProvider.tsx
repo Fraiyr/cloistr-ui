@@ -42,7 +42,7 @@ import { useSignerSessionHint } from '../lib/useSignerSessionHint.js';
 import type { SignerSessionHint } from '../lib/useSignerSessionHint.js';
 import { SignerReauthPrompt } from './SignerReauthPrompt.js';
 import { ExtensionBar } from './ExtensionBar.js';
-import { rememberExtension, type RememberedExtension } from '../lib/rememberExtension.js';
+import { rememberExtension, useRememberedExtension } from '../lib/rememberExtension.js';
 import { activeBunkerUrl, connectWithLockedKeyRecovery, probeSignerApi, shouldAdoptForReauth } from '../lib/signerReauth.js';
 import { unsealSession } from '../lib/staySignedIn.js';
 import { useSessionKeepAlive } from '../lib/useSessionKeepAlive.js';
@@ -561,9 +561,8 @@ function SessionSyncInner({
     setIsResolving(false);
   }, [goOnSignedOut, setIsResolving]);
 
-  const [remembered, setRemembered] = useState<RememberedExtension | null>(null);
-  const [extensionAsleep, setExtensionAsleep] = useState(false);
-  const [extensionNeeded, setExtensionNeeded] = useState(false);
+  const { extension: remembered, asleep, needed: extensionNeeded, remember } = useRememberedExtension();
+  const extensionAsleep = asleep && signer === remembered;
   /** Show who signed in with the extension. It is not asked. True if they are shown, or held. */
   const showRemembered = useCallback((restore: RestoreToken): boolean => {
     const session = getSharedSession();
@@ -575,14 +574,10 @@ function SessionSyncInner({
     const extension = rememberExtension(session.pubkey);
     if (!extension) return false;
     bindConnection(extension, { restore });
-    setRemembered(extension);
-    setExtensionAsleep(true);
-    // Before the app can see it: it may need a signature as it first renders.
-    extension.onNeedsClick(() => setExtensionNeeded(true));
-    void extension.whenAwake.then(() => setExtensionAsleep(false));
+    remember(extension);
     registerKeyRef.current({ pubkey: session.pubkey, method: 'nip07' }, extension, { activate: true });
     return true;
-  }, [remembers, hold]);
+  }, [remembers, hold, remember]);
 
   const attemptAutoConnect = useCallback(async () => {
     // This function changes while the restore runs, and is then called again.
@@ -727,9 +722,9 @@ function SessionSyncInner({
     signerUnreachable,
     retrySignerConnect,
     offerExtension,
-    extensionAsleep: extensionAsleep && !!remembered && signer === remembered,
+    extensionAsleep,
     pin: pinValue,
-  }), [extensionAsleep, remembered, signer, isResolving, retrying, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
+  }), [extensionAsleep, isResolving, retrying, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
 
   // Central login-race guard: hold the app's first render while the signer
   // restore has not settled. Does not check isAuthenticated (the JWT or the
@@ -767,7 +762,7 @@ function SessionSyncInner({
           {children}
         </IdentityBoundary>
       )}
-      {remembered && extensionNeeded && extensionAsleep && authState.isConnected && signer === remembered && (
+      {remembered && extensionNeeded && extensionAsleep && authState.isConnected && (
         <ExtensionBar key={authState.pubkey} extension={remembered} />
       )}
       {signedOutChoice.held && !authState.isConnected && (
