@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useId } from 'react';
 import { ownApp } from '../lib/ownApp.js';
+import { useDialog } from '../lib/dialog.js';
 import { beginSignIn, getSharedSession, type SignInAttempt } from '../lib/session.js';
 import { whenSessionMayHaveChanged } from '../lib/signedOutElsewhere.js';
 import { LINK_REFUSED, signerRefused } from '../lib/bunkerAddress.js';
@@ -253,43 +254,12 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
   const titleId = useId();
   // What Escape does: set below to `dismiss` once the dialog is open.
   const dismissRef = useRef(onClose);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        dismissRef.current();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      if (before && before.isConnected) before.focus();
-    };
-  }, []);
+  useDialog(dialogRef, true, () => dismissRef.current());
   // A screen change can remove the focused control; keep focus in the dialog.
   useEffect(() => {
     const d = dialogRef.current;
     if (d && !d.contains(document.activeElement)) d.focus();
   }, [screen]);
-  const trapTab = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Tab' || !dialogRef.current) return;
-    const f = [...dialogRef.current.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )];
-    if (f.length === 0) return;
-    const first = f[0];
-    const last = f[f.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey && (active === first || active === dialogRef.current)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && active === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
   // Progressive disclosure: keep the method screen normie-simple (password +
   // "Login With Cloistr"); advanced methods (extension, bunker, passkey,
   // lightning) live behind an "Other login methods" toggle.
@@ -1268,7 +1238,6 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={trapTab}
       >
         <div className="cloistr-modal-header">
           <h2 id={titleId}>{titleMap[screen]}</h2>

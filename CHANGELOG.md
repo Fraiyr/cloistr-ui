@@ -5,6 +5,10 @@
 - Fix: `AppShell` has no `<main>` of its own any more. It went around everything in the shell, so an app with its own had two inside each other (Stash, Docs, Sheets, Slides), and where the header and footer are in the shell they were part of it (Mail, Space). Styles and `data-testid="workspace"` are unchanged. **Before raising the version:** an app that relies on the shell's must put `<main>` around its page, without the header and footer. That is Mail, and Space, whose page area is a `div` for this reason.
 - Feature: `Header` starts with "Skip to content", seen when Tab reaches it. It goes to the page's `<main>`, or to what follows the header if there is none. An app with a skip link of its own (Space) should drop it.
 - Fix: the waiting and "could not sign you in" screens that the providers show in place of the app are in a `<main>`. An app that shows `AuthRestoreGate` itself puts it in its own (Tasks).
+- Fix: `Modal` no longer takes the cursor out of a field when the page renders again. It did whenever `onClose` was a new function, as an inline one always is.
+- Fix: with several dialogs open, Escape closes the top one only, the Sign In dialog included. `closeOnEscape={false}` keeps it from those below as well.
+- Fix: a field with `autoFocus` in a `Modal` keeps the focus; Tab skips what is disabled or hidden; each title has an id of its own (it was `modal-title` in all); the page stays locked until the last one closes.
+- Feature: a user menu for an account without a Nostr key: `auth={{ authenticated, name, onLogout, onSettings }}` on `Header`, `name` being a name or e-mail address. Signing out calls `onLogout` and asks the signer nothing. `onSettings` opens an app's own settings, with a key too.
 
 ## 0.61.0
 

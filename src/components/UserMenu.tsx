@@ -20,6 +20,10 @@ export interface UserMenuProps {
   useExternalSettings?: boolean;
   /** External pubkey for backend-auth apps; falls back to the Nostr context */
   pubkey?: string;
+  /** Name or address of an account without a Nostr key. See HeaderAuth.name. */
+  name?: string;
+  /** Opens the app's own settings, in place of the shared ones */
+  onSettings?: () => void;
   /** External auth method label (e.g. 'nip07' | 'nip46') */
   method?: string;
   /** External logout handler for backend-auth apps; falls back to Nostr disconnect */
@@ -63,10 +67,12 @@ export interface UserMenuProps {
  * to drive it explicitly.
  */
 export function UserMenu({
-  profileUrl = '/profile',
+  profileUrl: profileUrlProp,
   settingsUrl = '/settings',
   useExternalSettings = false,
   pubkey,
+  name,
+  onSettings,
   method,
   onLogout,
   signerUrl: signerUrlProp,
@@ -143,7 +149,10 @@ export function UserMenu({
   }, [isOpen, computeAnchor]);
 
   // Prefer an explicitly-provided pubkey (backend-auth apps); else the Nostr context.
-  const effectivePubkey = pubkey ?? (authState.isConnected ? authState.pubkey : undefined);
+  // An account without a key is its own: whoever the Nostr context has is not it.
+  const keyless = !pubkey && !!name;
+  const effectivePubkey = pubkey ?? (!keyless && authState.isConnected ? authState.pubkey : undefined);
+  const profileUrl = profileUrlProp ?? (keyless ? undefined : '/profile');
   const effectiveMethod = method ?? authState.method;
 
   // The signer publishes a key's NIP-05 under its NAME, so the lookup needs the
@@ -163,6 +172,17 @@ export function UserMenu({
     if (effectivePubkey) forgetNip05(effectivePubkey);
     setSigningOut(true);
     setIsOpen(false);
+
+    // Nobody at the signer is this person: a session there is somebody else's.
+    if (keyless) {
+      try {
+        await onLogout?.();
+      } finally {
+        signingOutRef.current = false;
+        setSigningOut(false);
+      }
+      return;
+    }
 
     // Before it first waits, this marks the sign-out, clears the shared session
     // (unless it is somebody else's by now) and sends the request, which
@@ -197,11 +217,12 @@ export function UserMenu({
     );
   };
 
-  if (!effectivePubkey) {
+  const identity = effectivePubkey ?? name;
+  if (!identity) {
     return null;
   }
 
-  const shortPubkey = `${effectivePubkey.slice(0, 8)}...${effectivePubkey.slice(-4)}`;
+  const shortPubkey = `${identity.slice(0, 8)}...${identity.slice(-4)}`;
   const hasMultipleKeys = authState.keys.length > 1;
 
   // NIP-05 when the domain vouches for one, hex otherwise. `activeNip05` is null
@@ -209,9 +230,9 @@ export function UserMenu({
   // empty — it upgrades in place.
   // Precedence: the caller's kind:0 address, then whatever we could verify for
   // ourselves, then hex. Never blank.
-  const resolvedAddress = nip05 ?? activeNip05;
+  const resolvedAddress = nip05 ?? activeNip05 ?? (keyless ? name : undefined);
   const triggerLabel = resolvedAddress ?? shortPubkey;
-  const fullLabel = resolvedAddress ?? `${effectivePubkey.slice(0, 16)}...`;
+  const fullLabel = resolvedAddress ?? `${identity.slice(0, 16)}...`;
 
   const dropdown = (
         <div
@@ -227,16 +248,18 @@ export function UserMenu({
           <div className="cloistr-user-menu-header">
             {/* The hex stays reachable on hover even when a NIP-05 is shown —
                 the pubkey is the identity, the NIP-05 is a label for it. */}
-            <span className="cloistr-user-menu-pubkey-full" title={effectivePubkey}>
+            <span className="cloistr-user-menu-pubkey-full" title={identity}>
               {fullLabel}
             </span>
-            <span className="cloistr-user-menu-method">
-              {effectiveMethod === 'nip07' ? 'Extension' : 'Bunker'}
-            </span>
+            {!keyless && (
+              <span className="cloistr-user-menu-method">
+                {effectiveMethod === 'nip07' ? 'Extension' : 'Bunker'}
+              </span>
+            )}
           </div>
 
           {/* Accounts section: show when there are keys in the context (multi-identity) */}
-          {authState.keys.length > 0 && (
+          {!keyless && authState.keys.length > 0 && (
             <div className="cloistr-user-menu-accounts">
               <p className="cloistr-user-menu-section-label">
                 Accounts
@@ -276,10 +299,12 @@ export function UserMenu({
           )}
 
           <div className={`cloistr-user-menu-items${hasMultipleKeys ? ' cloistr-user-menu-items--with-accounts' : ''}`}>
-            <a href={profileUrl} className="cloistr-user-menu-item" role="menuitem">
-              Profile
-            </a>
-            {useExternalSettings ? (
+            {profileUrl && (
+              <a href={profileUrl} className="cloistr-user-menu-item" role="menuitem">
+                Profile
+              </a>
+            )}
+            {useExternalSettings && !onSettings ? (
               <a href={settingsUrl} className="cloistr-user-menu-item" role="menuitem">
                 Settings
               </a>
@@ -287,8 +312,9 @@ export function UserMenu({
               <button
                 className="cloistr-user-menu-item"
                 onClick={() => {
-                  setShowSettings(true);
                   setIsOpen(false);
+                  if (onSettings) onSettings();
+                  else setShowSettings(true);
                 }}
                 role="menuitem"
               >
@@ -327,7 +353,7 @@ export function UserMenu({
         title={triggerLabel}
       >
         <span className="cloistr-user-avatar">
-          {effectivePubkey.slice(0, 2).toUpperCase()}
+          {identity.slice(0, 2).toUpperCase()}
         </span>
       </button>
 

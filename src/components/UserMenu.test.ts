@@ -81,7 +81,7 @@ describe('identity line prefers a verified NIP-05', () => {
     // seeing hex, so every NIP-05 read is `?? <pubkey form>`.
     const s = src();
     expect(s).toMatch(/resolvedAddress \?\? shortPubkey/);
-    expect(s).toMatch(/resolvedAddress \?\? `\$\{effectivePubkey\.slice\(0, 16\)\}\.\.\.`/);
+    expect(s).toMatch(/resolvedAddress \?\? `\$\{identity\.slice\(0, 16\)\}\.\.\.`/);
   });
 
   it('gives the account switcher the same treatment as the header line', () => {
@@ -93,7 +93,7 @@ describe('identity line prefers a verified NIP-05', () => {
   it('keeps the full pubkey reachable when a NIP-05 is shown', () => {
     // The pubkey is the identity; the NIP-05 is a label for it. Users need to
     // be able to recover the hex without signing out.
-    expect(src()).toMatch(/title=\{effectivePubkey\}/);
+    expect(src()).toMatch(/title=\{identity\}/);
   });
 });
 
@@ -152,7 +152,7 @@ describe('kind:0 nip05 outranks anything derived', () => {
     // nostr-tools), so an app that already holds profile metadata passes it in
     // and it wins. No hardcoding, no special-casing a domain: when the user
     // updates their kind:0 the header follows on its own.
-    expect(src()).toMatch(/const resolvedAddress = nip05 \?\? activeNip05;/);
+    expect(src()).toMatch(/const resolvedAddress = nip05 \?\? activeNip05 /);
     expect(src()).toMatch(/resolvedAddress \?\? shortPubkey/);
   });
 });

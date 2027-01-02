@@ -20,6 +20,14 @@ export interface HeaderAuth {
   authenticated: boolean;
   /** User pubkey (for the user-menu display) */
   pubkey?: string;
+  /**
+   * Who is signed in, for an account WITHOUT a Nostr key: their name or e-mail
+   * address. The menu then has Settings and Sign Out and nothing about keys,
+   * and signing out is `onLogout` alone. Ignored when `pubkey` is given.
+   */
+  name?: string;
+  /** Opens the app's own settings, in place of the shared ones. */
+  onSettings?: () => void;
   /** Auth method label ('nip07' | 'nip46') */
   method?: string;
   /**
@@ -152,6 +160,8 @@ export function Header({
               profileUrl={profileUrl}
               settingsUrl={settingsUrl}
               pubkey={auth?.pubkey}
+              name={auth?.name}
+              onSettings={auth?.onSettings}
               method={auth?.method}
               nip05={auth?.nip05}
               onLogout={auth?.onLogout}

@@ -4,8 +4,9 @@
  * Provides accessible modal dialogs with various sizes and variants.
  */
 
-import { useEffect, useCallback, useRef, ReactNode, MouseEvent, KeyboardEvent } from 'react';
+import { useEffect, useCallback, useId, useRef, ReactNode, MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialog } from '../lib/dialog.js';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'full';
 
@@ -39,6 +40,8 @@ const SIZE_CLASSES: Record<ModalSize, string> = {
   xl: 'cloistr-modal-xl',
   full: 'cloistr-modal-full',
 };
+
+let scrollLocks = 0;
 
 /**
  * Generic modal component
@@ -82,17 +85,8 @@ export function Modal({
   className = '',
 }: ModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
-  const previousActiveElement = useRef<HTMLElement | null>(null);
-
-  // Handle escape key
-  const handleKeyDown = useCallback(
-    (event: globalThis.KeyboardEvent) => {
-      if (closeOnEscape && event.key === 'Escape') {
-        onClose();
-      }
-    },
-    [closeOnEscape, onClose]
-  );
+  const titleId = useId();
+  useDialog(modalRef, isOpen, closeOnEscape ? onClose : null);
 
   // Handle backdrop click
   const handleBackdropClick = useCallback(
@@ -104,55 +98,14 @@ export function Modal({
     [closeOnBackdrop, onClose]
   );
 
-  // Trap focus and manage body scroll
+  // The page behind does not scroll while any Modal is open.
   useEffect(() => {
-    if (isOpen) {
-      // Store currently focused element
-      previousActiveElement.current = document.activeElement as HTMLElement;
-
-      // Focus the modal
-      modalRef.current?.focus();
-
-      // Prevent body scroll
-      document.body.style.overflow = 'hidden';
-
-      // Add escape key listener
-      document.addEventListener('keydown', handleKeyDown);
-
-      return () => {
-        document.body.style.overflow = '';
-        document.removeEventListener('keydown', handleKeyDown);
-
-        // Restore focus
-        previousActiveElement.current?.focus();
-      };
-    }
-  }, [isOpen, handleKeyDown]);
-
-  // Handle tab key for focus trapping
-  const handleModalKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab') return;
-
-    const modal = modalRef.current;
-    if (!modal) return;
-
-    const focusableElements = modal.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
-
-    if (focusableElements.length === 0) return;
-
-    const firstElement = focusableElements[0];
-    const lastElement = focusableElements[focusableElements.length - 1];
-
-    if (event.shiftKey && document.activeElement === firstElement) {
-      event.preventDefault();
-      lastElement.focus();
-    } else if (!event.shiftKey && document.activeElement === lastElement) {
-      event.preventDefault();
-      firstElement.focus();
-    }
-  }, []);
+    if (!isOpen) return;
+    if (scrollLocks++ === 0) document.body.style.overflow = 'hidden';
+    return () => {
+      if (--scrollLocks === 0) document.body.style.overflow = '';
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -162,17 +115,16 @@ export function Modal({
       onClick={handleBackdropClick}
       aria-modal="true"
       role="dialog"
-      aria-labelledby={title ? 'modal-title' : undefined}
+      aria-labelledby={title ? titleId : undefined}
     >
       <div
         ref={modalRef}
         className={`cloistr-modal ${SIZE_CLASSES[size]} ${className}`}
-        onKeyDown={handleModalKeyDown}
         tabIndex={-1}
       >
         {(title || showCloseButton) && (
           <div className="cloistr-modal-header">
-            {title && <h2 id="modal-title">{title}</h2>}
+            {title && <h2 id={titleId}>{title}</h2>}
             {showCloseButton && (
               <button
                 className="cloistr-modal-close"
