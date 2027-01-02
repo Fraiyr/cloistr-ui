@@ -1010,7 +1010,9 @@ function LoginDialog({ onClose, signerUrl: signerUrlProp, mode = 'connect', onSe
         }),
       });
       if (!loginRes.ok) {
-        const b = (await loginRes.json().catch(() => ({}))) as { error?: string };
+        const b = (await loginRes.json().catch(() => ({}))) as { error?: string; code?: string };
+        // Right, but each code signs in once. The signer's own words say what to do.
+        if (mfaCode && b.code === 'mfa_code_used' && live(attempt)) setCode('');
         if (mfaCode && loginRes.status === 401 && b.error === 'invalid MFA code') {
           if (live(attempt)) setCode('');
           throw new Error(

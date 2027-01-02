@@ -278,6 +278,19 @@ describe('an account with two-factor sign-in', () => {
     );
   });
 
+  it('hears that a code was used already, with an empty field for the next one', async () => {
+    await enterPassword();
+    // Not recorded: the signer's change is not released yet. Code and words are from its author.
+    override = () => res({ code: 'mfa_code_used', error: 'This code was used already. Wait for the next one.' }, 401);
+    await enterCode(APP_CODE);
+    expect(modal().querySelector('.cloistr-error')!.textContent).toBe('This code was used already. Wait for the next one.');
+    expect(field().value).toBe('');
+    expect(document.activeElement).toBe(field());
+    override = null;
+    await enterCode(APP_CODE);
+    expect(title()).toBe('Connecting…');
+  });
+
   it("shows the signer's own words for anything but a wrong code", async () => {
     await enterPassword();
     override = () => res({ error: 'account locked' }, 403);
