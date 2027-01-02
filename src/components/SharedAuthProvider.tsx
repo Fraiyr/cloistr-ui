@@ -25,10 +25,12 @@ import {
 } from '../auth/index.js';
 import type { KeyIdentity, SignerInterface } from '../auth/index.js';
 import {
+  beginRestore,
   getSharedSession,
   hasSharedSession,
   isSignedOut,
   isCloistrDomain,
+  type RestoreToken,
   type SharedSession,
 } from '../lib/session.js';
 import { useKeySwitcherBootstrap } from '../lib/keySwitcher.js';
@@ -39,6 +41,8 @@ import { StillSignedInNotice, useContinuedSignedOut, type HeldAccount } from './
 import { useSignerSessionHint } from '../lib/useSignerSessionHint.js';
 import type { SignerSessionHint } from '../lib/useSignerSessionHint.js';
 import { SignerReauthPrompt } from './SignerReauthPrompt.js';
+import { ExtensionBar } from './ExtensionBar.js';
+import { rememberExtension, useRememberedExtension } from '../lib/rememberExtension.js';
 import { activeBunkerUrl, connectWithLockedKeyRecovery, probeSignerApi, shouldAdoptForReauth } from '../lib/signerReauth.js';
 import { unsealSession } from '../lib/staySignedIn.js';
 import { useSessionKeepAlive } from '../lib/useSessionKeepAlive.js';
@@ -202,6 +206,24 @@ export interface SharedAuthProviderProps {
    * - Nothing can be signed until `authState.isConnected`.
    */
   gate?: boolean;
+  /**
+   * Keep an extension sign-in across a page load. Default false: the person is
+   * signed out on every reload, and can come back with a click. Needs
+   * @cloistr/auth 2.1.
+   *
+   * The page shows them as signed in and does NOT ask the extension: not on
+   * loading, and not for anything the app does by itself. Such a call fails with
+   * `NEEDS_CLICK`, and a bar offers "Continue with your extension". A call goes
+   * through only within a few seconds after a click or key press, anywhere on the
+   * page: so what the app does by itself just after one reaches the extension
+   * too. Before turning it on:
+   * - Show nothing private, such as a cache, while `extensionAsleep` is true. Who
+   *   is signed in is only remembered until the extension has answered.
+   * - Load again what failed with `NEEDS_CLICK` once `extensionAsleep` turns
+   *   false, and do not show it as an error.
+   * - Sign nothing for what is public: each such call brings up the bar.
+   */
+  rememberExtension?: boolean;
 }
 
 /**
@@ -249,6 +271,11 @@ interface SharedSessionContextValue {
    * authRestorePolicy.ts.
    */
   offerExtension: boolean;
+  /**
+   * With `rememberExtension`: signed in by an extension that has not been asked
+   * since the page was loaded. Turns false once it has answered.
+   */
+  extensionAsleep: boolean;
   /**
    * Per-tab pin utilities. The pin overrides the global active key for this tab
    * only (stored in sessionStorage, not propagated via cookie).
@@ -301,6 +328,7 @@ function SessionSyncInner({
   resolveSignerRef,
   remountOnIdentityChange = false,
   gate = true,
+  rememberExtension: remembers = false,
 }: SharedAuthProviderProps & {
   resolveSignerRef: React.MutableRefObject<((identity: KeyIdentity) => Promise<SignerInterface>) | undefined>;
 }) {
@@ -533,6 +561,24 @@ function SessionSyncInner({
     setIsResolving(false);
   }, [goOnSignedOut, setIsResolving]);
 
+  const { extension: remembered, asleep, needed: extensionNeeded, remember } = useRememberedExtension();
+  const extensionAsleep = asleep && signer === remembered;
+  /** Show who signed in with the extension. It is not asked. True if they are shown, or held. */
+  const showRemembered = useCallback((restore: RestoreToken): boolean => {
+    const session = getSharedSession();
+    if (!remembers || session?.method !== 'nip07') return false;
+    // Somebody else has signed in since the page began to look. A sign-out since
+    // then is useConnectionGuard's to see, by the origin bound below.
+    if (restore.held?.pubkey !== session.pubkey) return false;
+    if (hold({ pubkey: session.pubkey })) return true;
+    const extension = rememberExtension(session.pubkey);
+    if (!extension) return false;
+    bindConnection(extension, { restore });
+    remember(extension);
+    registerKeyRef.current({ pubkey: session.pubkey, method: 'nip07' }, extension, { activate: true });
+    return true;
+  }, [remembers, hold, remember]);
+
   const attemptAutoConnect = useCallback(async () => {
     // This function changes while the restore runs, and is then called again.
     // The restore clears isResolving itself when it ends.
@@ -548,6 +594,7 @@ function SessionSyncInner({
       // Check the shared session cookie first to detect NIP-07 sessions before
       // attempting any signer-session bootstrap.
       const session = getSharedSession();
+      const began = beginRestore();
 
       // The extension is NOT reachable from this code path at all.
       //
@@ -585,6 +632,12 @@ function SessionSyncInner({
           return;
         }
       } catch (error) {
+        // Their key is in the extension: they do not need the signer.
+        if (!(error instanceof SignedOutError) && showRemembered(began)) {
+          setRestoreSettled(true);
+          onAutoConnectComplete?.(true);
+          return;
+        }
         console.warn('SSO bootstrap failed after retries:', error);
         // NOTE: a locked key was already handled inside connectWithRecovery
         // (silent retry, then a re-sign-in prompt only if the signer is
@@ -610,6 +663,12 @@ function SessionSyncInner({
         }
       }
 
+      if (showRemembered(began)) {
+        setRestoreSettled(true);
+        onAutoConnectComplete?.(true);
+        return;
+      }
+
       // 2. Legacy fallback: check if a shared session cookie exists. On non-cloistr
       // origins (dev/test) we can't drive the nostrconnect flow, so we report
       // not-connected and let the app show its login UI.
@@ -620,7 +679,7 @@ function SessionSyncInner({
       restoring.current = false;
       setIsResolving(false);
     }
-  }, [isAuthenticated, authState.isConnecting, connectWithRecovery, onAutoConnectComplete, setIsResolving, goesOnSignedOut, hold]);
+  }, [isAuthenticated, authState.isConnecting, connectWithRecovery, onAutoConnectComplete, setIsResolving, goesOnSignedOut, hold, showRemembered]);
 
   // Safety cap in its own effect so it cannot restart when attemptAutoConnect
   // changes identity during the restore handshake. Its dependencies
@@ -663,8 +722,9 @@ function SessionSyncInner({
     signerUnreachable,
     retrySignerConnect,
     offerExtension,
+    extensionAsleep,
     pin: pinValue,
-  }), [isResolving, retrying, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
+  }), [extensionAsleep, isResolving, retrying, restoreSettled, signerUnreachable, retrySignerConnect, offerExtension, pinValue]);
 
   // Central login-race guard: hold the app's first render while the signer
   // restore has not settled. Does not check isAuthenticated (the JWT or the
@@ -701,6 +761,9 @@ function SessionSyncInner({
         >
           {children}
         </IdentityBoundary>
+      )}
+      {remembered && extensionNeeded && extensionAsleep && authState.isConnected && (
+        <ExtensionBar key={authState.pubkey} extension={remembered} />
       )}
       {signedOutChoice.held && !authState.isConnected && (
         <StillSignedInNotice account={signedOutChoice.held} signerUrl={signerUrl} onDismiss={signedOutChoice.dismiss} />
@@ -741,6 +804,7 @@ export function SharedAuthProvider({
   signerUrl,
   remountOnIdentityChange,
   gate,
+  rememberExtension,
 }: SharedAuthProviderProps) {
   // resolveSigner is built inside SessionSyncInner (needs connectViaNostrConnect
   // from the auth context). We hoist it into a stable ref so AuthProvider receives
@@ -770,6 +834,7 @@ export function SharedAuthProvider({
         resolveSignerRef={resolveSignerRef}
         remountOnIdentityChange={remountOnIdentityChange}
         gate={gate}
+        rememberExtension={rememberExtension}
       >
         {children}
       </SessionSyncInner>

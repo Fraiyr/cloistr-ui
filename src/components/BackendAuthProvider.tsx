@@ -1106,6 +1106,8 @@ function BackendAuthInner({ children, config, resolveSignerRef, remountOnIdentit
     signerUnreachable: false,
     retrySignerConnect: async () => false,
     offerExtension,
+    // This app has a token of its own, which a reload keeps.
+    extensionAsleep: false,
     pin: pinValue,
   }), [isResolving, restoreSettled, pinValue, offerExtension]);
 
