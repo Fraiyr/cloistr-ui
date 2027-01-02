@@ -2,7 +2,7 @@
 
 ## 0.61.0
 
-- Fix: an account with two-factor sign-in can sign in. After the password the dialog asks for the code from the authenticator app, or for a recovery code. It said "Login response missing token", on every page. Spaces in a pasted code are removed, a wrong code is said plainly, and an unfinished one cannot be sent, because the signer counts wrong codes toward a lockout. "Try again" after a failed connect asks for a new code. No change for apps.
+- Fix: an account with two-factor sign-in can sign in. After the password the dialog asks for the code from the authenticator app, or for a recovery code. It said "Login response missing token", on every page. Spaces in a pasted code are removed, a wrong code is said plainly, and one of the wrong length cannot be sent, because the signer counts wrong codes toward a lockout. "Try again" after a failed connect asks for a new code. No change for apps.
 
 ## 0.60.0
 
