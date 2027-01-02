@@ -10,6 +10,7 @@ import { createElement as h, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AuthProvider } from '@cloistr/auth';
 import { LoginModal } from './LoginModal.js';
+import { Modal } from './Modal.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -121,4 +122,14 @@ describe('the Sign In dialog as a dialog', () => {
     key('Escape');
     expect(p.onClose).not.toHaveBeenCalled();
   });
+});
+
+it('opened together with a Modal around it, it is the top one: Escape closes it first', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  const [modal, login] = [vi.fn(), vi.fn()];
+  act(() => root!.render(h(AuthProvider, null,
+    h(Modal, { isOpen: true, onClose: modal, title: 'Around', children: h(LoginModal, { isOpen: true, onClose: login, signerUrl: SIGNER }) }))));
+  key('Escape');
+  expect([login.mock.calls.length, modal.mock.calls.length]).toEqual([1, 0]);
 });

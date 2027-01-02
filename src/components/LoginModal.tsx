@@ -1,6 +1,6 @@
-import React, { useState, useRef, useEffect, useId } from 'react';
+import React, { useContext, useState, useRef, useEffect, useId } from 'react';
 import { ownApp } from '../lib/ownApp.js';
-import { useDialog } from '../lib/dialog.js';
+import { DialogAround, useDialog } from '../lib/dialog.js';
 import { beginSignIn, getSharedSession, type SignInAttempt } from '../lib/session.js';
 import { whenSessionMayHaveChanged } from '../lib/signedOutElsewhere.js';
 import { LINK_REFUSED, signerRefused } from '../lib/bunkerAddress.js';
@@ -158,6 +158,7 @@ const canBeCode = (code: string, recovery: boolean) => (recovery ? /^[0-9a-f]{16
  */
 export function LoginModal(props: LoginModalProps) {
   const { isOpen } = props;
+  const around = useContext(DialogAround);
   const { authState } = useNostrAuth();
 
   // The sign-in the person started here, until it works or is given up. Its
@@ -204,7 +205,7 @@ export function LoginModal(props: LoginModalProps) {
     });
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !around) return null;
   return <LoginDialog key={round} {...props} signInRef={signInRef} connectedRef={connectedRef} connectOutcome={connectOutcome} />;
 }
 

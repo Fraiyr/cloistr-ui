@@ -4,9 +4,9 @@
  * Provides accessible modal dialogs with various sizes and variants.
  */
 
-import { useEffect, useCallback, useId, useRef, ReactNode, MouseEvent } from 'react';
+import { useContext, useEffect, useCallback, useId, useRef, useState, ReactNode, MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useDialog } from '../lib/dialog.js';
+import { DialogAround, useDialog } from '../lib/dialog.js';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'full';
 
@@ -73,7 +73,7 @@ let scrollLocks = 0;
  * ```
  */
 export function Modal({
-  isOpen,
+  isOpen: wanted,
   onClose,
   title,
   children,
@@ -86,7 +86,11 @@ export function Modal({
 }: ModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const isOpen = useContext(DialogAround) && wanted;
   useDialog(modalRef, isOpen, closeOnEscape ? onClose : null);
+  // After useDialog's effect: a dialog inside this one comes after it.
+  const [inPlace, setInPlace] = useState(false);
+  useEffect(() => setInPlace(isOpen), [isOpen]);
 
   // Handle backdrop click
   const handleBackdropClick = useCallback(
@@ -145,7 +149,7 @@ export function Modal({
   );
 
   // Render into portal
-  return createPortal(modalContent, document.body);
+  return createPortal(<DialogAround.Provider value={inPlace}>{modalContent}</DialogAround.Provider>, document.body);
 }
 
 export interface ConfirmModalProps {

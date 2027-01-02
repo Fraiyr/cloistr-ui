@@ -94,3 +94,24 @@ it('Tab goes round what can be used: not disabled, not hidden', () => {
   act(() => document.getElementById('first')!.focus());
   expect(key('Tab').defaultPrevented, 'the browser moves on by itself').toBe(false);
 });
+
+it('two open in the first render, one inside the other: the inner one is on top, for the eye and for Escape', () => {
+  const closed = vi.fn();
+  const Page = () => {
+    const [open, set] = useState(['outer', 'inner']);
+    const one = (name: string, inside?: unknown) =>
+      h(Modal, { isOpen: open.includes(name), title: name, footer: inside as never, children: h('input', { id: name, autoFocus: true }),
+        onClose: () => { closed(name); set((o) => o.filter((x) => x !== name)); } });
+    return one('outer', one('inner'));
+  };
+  act(() => root.render(h(Page)));
+  // Same z-index: the later one in the page covers the other.
+  expect(dialogs().map((d) => d.querySelector('h2')!.textContent)).toEqual(['outer', 'inner']);
+  expect(id()).toBe('inner');
+  key('Escape');
+  expect(closed.mock.calls).toEqual([['inner']]);
+  expect(id()).toBe('outer');
+  key('Escape');
+  expect(closed.mock.calls).toEqual([['inner'], ['outer']]);
+  expect(document.activeElement).toBe(button);
+});

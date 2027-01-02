@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { createContext, useEffect, useRef, type RefObject } from 'react';
 
 /**
  * What makes a box on top of the page a dialog, for Modal and LoginModal:
@@ -10,6 +10,13 @@ interface Layer {
   /** Null: Escape does nothing, and does not reach a dialog below either. */
   onEscape: RefObject<(() => void) | null>;
 }
+
+/**
+ * For what is inside a dialog: is that dialog on the page and in `open` yet?
+ * React puts an inner one there before the one around it, so of two that open
+ * in the same render the outer one covered the inner. The inner one waits.
+ */
+export const DialogAround = createContext(true);
 
 /** The open dialogs, the top one last. */
 const open: Layer[] = [];

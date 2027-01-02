@@ -7,6 +7,7 @@
 - Fix: the waiting and "could not sign you in" screens that the providers show in place of the app are in a `<main>`. An app that shows `AuthRestoreGate` itself puts it in its own (Tasks).
 - Fix: `Modal` no longer takes the cursor out of a field when the page renders again. It did whenever `onClose` was a new function, as an inline one always is.
 - Fix: with several dialogs open, Escape closes the top one only, the Sign In dialog included. `closeOnEscape={false}` keeps it from those below as well.
+- Fix: of two dialogs that open in the same render, one inside the other, the inner one is on top. The outer one covered it.
 - Fix: a field with `autoFocus` in a `Modal` keeps the focus; Tab skips what is disabled or hidden; each title has an id of its own (it was `modal-title` in all); the page stays locked until the last one closes.
 - Feature: a user menu for an account without a Nostr key: `auth={{ authenticated, name, onLogout, onSettings }}` on `Header`, `name` being a name or e-mail address. Signing out calls `onLogout` and asks the signer nothing. `onSettings` opens an app's own settings, with a key too.
 - Fix: the close button of a pop-up message shows a cross. It showed the text `\u00D7`, in every app.
