@@ -44,7 +44,7 @@ export type SignerFailureKind = 'retryable' | 'needs-user' | 'terminal';
 export const RETRYABLE_CODES = ['NO_RELAYS', 'CONNECTION_FAILED', 'DISCONNECTED'] as const;
 
 /** Reached the signer, but no answer arrived. Ask before retrying. */
-export const NEEDS_USER_CODES = ['TIMEOUT'] as const;
+export const NEEDS_USER_CODES = ['TIMEOUT', 'NEEDS_CLICK'] as const;
 
 /**
  * A decision was made, or the request cannot succeed as formed.
@@ -205,6 +205,10 @@ export function signerFailureMessage(err: unknown): { title: string; detail: str
   // Nobody declined here either: the extension answered as somebody else.
   if (codeOf(err) === EXTENSION_OTHER_KEY || codeOf(err) === 'EXTENSION_BAD_SIGNATURE') {
     return { title: 'Your extension uses another account', detail: `Nothing was signed. ${EXTENSION_OTHER_KEY_MESSAGE}` };
+  }
+  // Remembered from before the page was loaded, and not asked since.
+  if (codeOf(err) === 'NEEDS_CLICK') {
+    return { title: 'Continue with your extension', detail: 'This needs your extension. You are still signed in.' };
   }
   switch (classifySignerError(err)) {
     case 'retryable':
